@@ -6,6 +6,19 @@ Written in Rust with [`eframe`/`egui`](https://github.com/emilk/egui). Ships as 
 
 > Windows 10 / 11 only. The app asks for administrator rights, because it installs drivers and software.
 
+## 📦 Included Software (18 Installers)
+
+This repository comes pre-loaded with 18 popular installers across 6 categories:
+
+- 🌐 **Browsers** (1): Firefox
+- 💬 **Communication** (1): Discord
+- 👨‍💻 **Development** (4): Git, .NET SDK, Claude Desktop, Blockbench
+- 🎮 **Gaming** (3): Steam, Roblox, Modrinth App
+- 🎥 **Media** (1): OBS Studio
+- 🛠️ **Utilities** (8): 7-Zip, qBittorrent, WinSCP, CrystalDiskInfo, and more
+
+**See:** [INSTALLER_CATALOG.md](INSTALLER_CATALOG.md) for complete details and descriptions.
+
 ---
 
 ## Features
