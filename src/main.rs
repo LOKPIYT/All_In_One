@@ -277,36 +277,25 @@ fn draw_real_app_icon_alpha(p: &egui::Painter, center: egui::Pos2, size: f32, an
     }
 }
 
-// Loading dots beneath the icon
-fn loading_dots(p: &egui::Painter, center: egui::Pos2, t: f32) {
-    for i in 0..3 {
-        let wave = ((t * 8.0 - i as f32 * 0.8).sin() + 1.0) / 2.0;
-        let pos = center + egui::vec2((i as f32 - 1.0) * 18.0, 66.0);
-        p.circle_filled(pos, 3.0 + wave * 2.5, INK.gamma_multiply(0.3 + wave * 0.7));
-    }
-}
-
 fn splash(ui: &mut egui::Ui, title: &str) {
     let t = ui.input(|i| i.time) as f32;
-    let center = ui.max_rect().center() - egui::vec2(0.0, 40.0);
+    let center = ui.max_rect().center() - egui::vec2(0.0, 30.0);
     let p = ui.painter();
 
-    // Rotating app icon with motion blur
-    rotating_icon(p, center, t, 80.0);
-    
-    // Loading dots
-    loading_dots(p, center, t);
+    // Large rotating app icon with motion blur (no dots)
+    rotating_icon(p, center, t, 100.0);
 
-    // Rotating tips
+    // Title and tips below icon
+    p.text(center + egui::vec2(0.0, 90.0), egui::Align2::CENTER_CENTER, title, egui::FontId::proportional(18.0), INK);
+    
     let tips = [
         "Drivers are installed first.",
         "Click a card to select or skip it.",
-        "Your installers come from GitHub by default. Change that in Settings.",
+        "Your installers come from GitHub by default.",
         "Keep your Wi-Fi driver on the USB stick.",
     ];
     let tip = tips[(t / 3.0) as usize % tips.len()];
-    p.text(center + egui::vec2(0.0, 106.0), egui::Align2::CENTER_CENTER, title, egui::FontId::proportional(18.0), INK);
-    p.text(center + egui::vec2(0.0, 134.0), egui::Align2::CENTER_CENTER, tip, egui::FontId::proportional(13.0), MUTED);
+    p.text(center + egui::vec2(0.0, 118.0), egui::Align2::CENTER_CENTER, tip, egui::FontId::proportional(13.0), MUTED);
     ui.ctx().request_repaint();
 }
 
