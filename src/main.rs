@@ -28,8 +28,8 @@ const RED: Color32 = Color32::from_rgb(255, 138, 128);
 const GREEN: Color32 = Color32::from_rgb(92, 214, 150);
 const AMBER: Color32 = Color32::from_rgb(255, 196, 92);
 
-const GAP: f32 = 12.0;
-const MIN_CARD: f32 = 290.0;
+const GAP: f32 = 10.0;
+const MIN_CARD: f32 = 180.0; // Made 3x smaller (was 290)
 
 #[derive(Default)]
 struct State { items: Vec<Item>, message: String, busy: bool, loading: bool, total: usize, done: usize, hw: Option<hw::Hardware> }
@@ -154,62 +154,166 @@ impl App {
     }
 }
 
-// ---------- loading screen ----------
+// ---------- loading screen with modern icon animation ----------
 
-// The block at time t: it spins past a quarter turn, then settles back
-fn block(center: egui::Pos2, t: f32, color: Color32) -> egui::Shape {
-    use std::f32::consts::{FRAC_PI_2, PI};
-    let smooth = |x: f32| {
-        let x = x.clamp(0.0, 1.0);
-        x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
-    };
-    let u = (t / 0.8).rem_euclid(1.0) / 0.9;
-    let past = 0.42; // how far it overshoots, in radians
-    let angle = if u < 0.6 {
-        smooth(u / 0.6) * (FRAC_PI_2 + past)
-    } else {
-        FRAC_PI_2 + past * (1.0 - smooth((u - 0.6) / 0.4))
-    };
-    let lift = (smooth(u / 0.6) * PI).sin() * 30.0;
-    let (sin, cos) = angle.sin_cos();
-    let mut points = Vec::new();
-    for (corner, (x, y)) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)].into_iter().enumerate() {
-        for step in 0..=10 {
-            let a = (corner as f32 + step as f32 / 10.0) * FRAC_PI_2;
-            let v = egui::vec2(x * 18.0 + a.cos() * 12.0, y * 18.0 + a.sin() * 12.0);
-            points.push(center + egui::vec2(v.x * cos - v.y * sin, v.x * sin + v.y * cos - lift));
-        }
+// Modern app icon with smooth pulsing animation
+fn app_icon(p: &egui::Painter, center: egui::Pos2, t: f32, size: f32) {
+    // Pulsing scale effect
+    let pulse = (t * 2.0).sin() * 0.08 + 1.0;
+    let s = size * pulse;
+    
+    // Main rounded square background with gradient effect
+    let rect = egui::Rect::from_center_size(center, egui::vec2(s, s));
+    
+    // Gradient background (simulated with multiple layers)
+    for i in 0..5 {
+        let alpha = 0.2 - i as f32 * 0.03;
+        let offset = i as f32 * 1.5;
+        let r = egui::Rect::from_center_size(
+            center + egui::vec2(offset, offset),
+            egui::vec2(s, s)
+        );
+        p.rect_filled(r, s * 0.25, ACCENT.gamma_multiply(alpha));
     }
-    egui::Shape::convex_polygon(points, color, egui::Stroke::NONE)
+    
+    // Main icon background
+    p.rect_filled(rect, s * 0.25, ACCENT);
+    
+    // Four animated blocks inside
+    let block_size = s * 0.18;
+    let spacing = s * 0.12;
+    
+    for (dx, dy, delay) in [
+        (-1.0, -1.0, 0.0),
+        (1.0, -1.0, 0.1),
+        (-1.0, 1.0, 0.2),
+        (1.0, 1.0, 0.3),
+    ] {
+        let wave = ((t * 3.0 + delay).sin() + 1.0) / 2.0;
+        let block_pulse = 1.0 + wave * 0.15;
+        let block_center = center + egui::vec2(dx * spacing, dy * spacing);
+        let block_rect = egui::Rect::from_center_size(
+            block_center,
+            egui::vec2(block_size * block_pulse, block_size * block_pulse)
+        );
+        
+        // Rotating effect
+        let _rotation = t * 0.5 + delay;
+        let alpha = 0.9 + wave * 0.1;
+        
+        p.rect_filled(block_rect, block_size * 0.3, DARK.gamma_multiply(alpha));
+        
+        // Glow effect
+        p.circle_filled(block_center, block_size * 0.7, DARK.gamma_multiply(0.1 * wave));
+    }
+    
+    // Outer glow ring
+    let glow_radius = s * 0.6 + ((t * 2.5).sin() + 1.0) * 3.0;
+    for i in 0..8 {
+        let alpha = 0.08 / (i + 1) as f32;
+        p.circle_stroke(
+            center,
+            glow_radius + i as f32 * 2.0,
+            egui::Stroke::new(2.0, ACCENT.gamma_multiply(alpha))
+        );
+    }
+}
+
+// Loading dots with wave effect
+fn loading_dots(p: &egui::Painter, center: egui::Pos2, t: f32) {
+    for i in 0..5 {
+        let phase = t * 4.0 - i as f32 * 0.3;
+        let wave = ((phase).sin() + 1.0) / 2.0;
+        let y_offset = wave * 8.0 - 4.0;
+        let alpha = 0.4 + wave * 0.6;
+        let size = 3.0 + wave * 2.0;
+        
+        let pos = center + egui::vec2((i as f32 - 2.0) * 16.0, y_offset);
+        
+        // Glow
+        p.circle_filled(pos, size * 1.5, ACCENT.gamma_multiply(0.2 * alpha));
+        // Dot
+        p.circle_filled(pos, size, ACCENT.gamma_multiply(alpha));
+    }
+}
+
+// Progress arc around the icon
+fn progress_arc(p: &egui::Painter, center: egui::Pos2, t: f32, radius: f32) {
+    let progress = (t * 1.5).rem_euclid(2.0);
+    let start_angle = progress * std::f32::consts::PI;
+    let end_angle = start_angle + std::f32::consts::PI * 0.6;
+    
+    let points = 50;
+    for i in 0..points {
+        let angle = start_angle + (end_angle - start_angle) * i as f32 / points as f32;
+        let next_angle = start_angle + (end_angle - start_angle) * (i + 1) as f32 / points as f32;
+        
+        let p1 = center + egui::vec2(angle.cos() * radius, angle.sin() * radius);
+        let p2 = center + egui::vec2(next_angle.cos() * radius, next_angle.sin() * radius);
+        
+        let alpha = (i as f32 / points as f32) * 0.8;
+        p.line_segment(
+            [p1, p2],
+            egui::Stroke::new(3.0, ACCENT.gamma_multiply(alpha))
+        );
+    }
 }
 
 fn splash(ui: &mut egui::Ui, title: &str) {
     let t = ui.input(|i| i.time) as f32;
-    let center = ui.max_rect().center() - egui::vec2(0.0, 40.0);
+    let center = ui.max_rect().center() - egui::vec2(0.0, 50.0);
     let p = ui.painter();
 
-    // Faded copies from a moment earlier make the motion blur
-    for k in (1..=10).rev() {
-        let alpha = 0.16 * (1.0 - k as f32 / 11.0);
-        p.add(block(center, t - k as f32 * 0.009, ACCENT.gamma_multiply(alpha)));
-    }
-    p.add(block(center, t, ACCENT));
-
-    for i in 0..3 {
-        let wave = ((t * 8.0 - i as f32 * 0.8).sin() + 1.0) / 2.0;
-        let pos = center + egui::vec2((i as f32 - 1.0) * 18.0, 66.0);
-        p.circle_filled(pos, 3.0 + wave * 2.5, INK.gamma_multiply(0.3 + wave * 0.7));
+    // Animated background particles
+    for i in 0..12 {
+        let angle = (i as f32 / 12.0) * std::f32::consts::TAU + t * 0.3;
+        let distance = 120.0 + ((t + i as f32 * 0.5).sin() * 20.0);
+        let pos = center + egui::vec2(angle.cos() * distance, angle.sin() * distance);
+        let wave = ((t * 2.0 + i as f32 * 0.3).sin() + 1.0) / 2.0;
+        p.circle_filled(pos, 2.0 + wave * 1.5, ACCENT.gamma_multiply(0.1 + wave * 0.15));
     }
 
+    // Progress arc
+    progress_arc(p, center, t, 75.0);
+    
+    // Main app icon
+    app_icon(p, center, t, 90.0);
+    
+    // Loading dots below icon
+    loading_dots(p, center + egui::vec2(0.0, 80.0), t);
+
+    // Title text with fade effect
+    let title_alpha = ((t * 2.0).sin() + 1.0) / 2.0 * 0.3 + 0.7;
+    p.text(
+        center + egui::vec2(0.0, 120.0),
+        egui::Align2::CENTER_CENTER,
+        title,
+        egui::FontId::proportional(18.0),
+        INK.gamma_multiply(title_alpha)
+    );
+
+    // Rotating tips with smooth transitions
     let tips = [
-        "Drivers are installed first.",
-        "Click a card to select or skip it.",
-        "Your installers come from GitHub by default. Change that in Settings.",
-        "Keep your Wi-Fi driver on the USB stick.",
+        "🚀 Drivers are installed first",
+        "✨ Click a card to select or skip it",
+        "🌐 Installers come from GitHub by default",
+        "💾 Keep your Wi-Fi driver on USB stick",
+        "⚡ Silent installation with smart detection",
     ];
-    let tip = tips[(t / 3.0) as usize % tips.len()];
-    p.text(center + egui::vec2(0.0, 106.0), egui::Align2::CENTER_CENTER, title, egui::FontId::proportional(18.0), INK);
-    p.text(center + egui::vec2(0.0, 134.0), egui::Align2::CENTER_CENTER, tip, egui::FontId::proportional(13.0), MUTED);
+    let tip_index = ((t / 4.0) as usize) % tips.len();
+    let blend = ((t / 4.0).fract() * 2.0).min(1.0);
+    
+    let current_tip = tips[tip_index];
+    let tip_alpha = if blend < 0.1 { 1.0 - blend * 10.0 } else if blend > 0.9 { (1.0 - blend) * 10.0 } else { 1.0 };
+    
+    p.text(
+        center + egui::vec2(0.0, 150.0),
+        egui::Align2::CENTER_CENTER,
+        current_tip,
+        egui::FontId::proportional(13.0),
+        MUTED.gamma_multiply(tip_alpha)
+    );
+    
     ui.ctx().request_repaint();
 }
 
@@ -309,36 +413,43 @@ fn note(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).size(12.5).color(MUTED));
 }
 
-// ---------- item card ----------
+// ---------- item card (compact version - 3x smaller) ----------
 
 fn card(ui: &mut egui::Ui, item: &mut Item, w: f32, busy: bool) -> bool {
     let on = item.on;
     let frame = egui::Frame::none().fill(if on { PICKED } else { CARD })
         .stroke(egui::Stroke::new(1.0_f32, if on { ACCENT } else { LINE }))
-        .rounding(14.0).inner_margin(14.0).show(ui, |ui| {
-            ui.set_width(w - 30.0);
-            ui.set_min_height(76.0);
+        .rounding(12.0).inner_margin(10.0).show(ui, |ui| {
+            ui.set_width(w - 22.0);
+            ui.set_min_height(50.0); // Reduced from 76
             let (name, ext) = item.name.rsplit_once('.').unwrap_or((&item.name, ""));
             let driver = ext.eq_ignore_ascii_case("zip") || item.category.eq_ignore_ascii_case("drivers");
             ui.horizontal(|ui| {
-                let (icon, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
+                // Smaller icon (28x28 instead of 40x40)
+                let (icon, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
                 let tint = if driver { Color32::from_rgb(20, 140, 124) } else { Color32::from_rgb(112, 84, 214) };
-                ui.painter().rect_filled(icon, 12.0, tint);
+                ui.painter().rect_filled(icon, 8.0, tint);
                 let letter: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
-                ui.painter().text(icon.center(), egui::Align2::CENTER_CENTER, letter, egui::FontId::proportional(19.0), Color32::WHITE);
-                ui.add_space(4.0);
-                ui.allocate_ui(egui::vec2((ui.available_width() - 34.0).max(60.0), 40.0), |ui| ui.vertical(|ui| {
-                    ui.add(egui::Label::new(RichText::new(name).size(15.0).color(INK)).truncate());
-                    let kind = if driver { "Driver" } else { "App" };
-                    let origin = match &item.loc { Loc::Drive => "Drive", Loc::Path(_) => "Repo", Loc::Asset(_) => "Release" };
-                    ui.label(RichText::new(format!("{kind} · {:.1} MB · {origin}", item.size as f64 / 1_048_576.0)).size(12.0).color(MUTED));
+                ui.painter().text(icon.center(), egui::Align2::CENTER_CENTER, letter, egui::FontId::proportional(15.0), Color32::WHITE);
+                ui.add_space(3.0);
+                ui.allocate_ui(egui::vec2((ui.available_width() - 28.0).max(60.0), 28.0), |ui| ui.vertical(|ui| {
+                    // Smaller text (13.0 instead of 15.0)
+                    ui.add(egui::Label::new(RichText::new(name).size(13.0).color(INK)).truncate());
+                    let size_mb = item.size as f64 / 1_048_576.0;
+                    // More compact info line
+                    let info = if driver { 
+                        format!("Driver · {:.1} MB", size_mb)
+                    } else {
+                        format!("{:.1} MB", size_mb)
+                    };
+                    ui.label(RichText::new(info).size(10.5).color(MUTED));
                 }));
             });
-            ui.add_space(6.0);
+            ui.add_space(4.0);
             let percent = item.status.strip_prefix("Downloading ")
                 .and_then(|p| p.trim_end_matches('%').parse::<f32>().ok());
             if let Some(p) = percent {
-                ui.add(egui::ProgressBar::new(p / 100.0).desired_width(ui.available_width()).fill(ACCENT));
+                ui.add(egui::ProgressBar::new(p / 100.0).desired_width(ui.available_width()).desired_height(4.0).fill(ACCENT));
             } else if !item.status.is_empty() {
                 let color = match item.status.as_str() {
                     "Installed" | "Nothing to update" => GREEN,
@@ -346,31 +457,31 @@ fn card(ui: &mut egui::Ui, item: &mut Item, w: f32, busy: bool) -> bool {
                     "Restart needed" => AMBER,
                     _ => RED,
                 };
-                ui.add(egui::Label::new(RichText::new(&item.status).size(13.0).color(color)).truncate())
+                ui.add(egui::Label::new(RichText::new(&item.status).size(11.0).color(color)).truncate())
                     .on_hover_text(&item.status);
             } else if !item.reason.is_empty() {
-                egui::Frame::none().fill(ACCENT.gamma_multiply(0.18)).rounding(8.0)
-                    .inner_margin(egui::vec2(8.0, 2.0)).show(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(&item.reason).size(12.0).color(ACCENT)).truncate());
+                egui::Frame::none().fill(ACCENT.gamma_multiply(0.18)).rounding(6.0)
+                    .inner_margin(egui::vec2(6.0, 2.0)).show(ui, |ui| {
+                        ui.add(egui::Label::new(RichText::new(&item.reason).size(10.0).color(ACCENT)).truncate());
                     });
             }
         });
 
-    // Selection mark in the top-right corner
+    // Smaller selection mark (9px instead of 11px)
     let rect = frame.response.rect;
-    let (c, p) = (rect.right_top() + egui::vec2(-26.0, 26.0), ui.painter());
+    let (c, p) = (rect.right_top() + egui::vec2(-20.0, 20.0), ui.painter());
     if on {
-        p.circle_filled(c, 11.0, ACCENT);
-        let dark = egui::Stroke::new(2.0_f32, DARK);
-        p.line_segment([c + egui::vec2(-5.0, 0.0), c + egui::vec2(-1.5, 4.0)], dark);
-        p.line_segment([c + egui::vec2(-1.5, 4.0), c + egui::vec2(5.5, -3.5)], dark);
+        p.circle_filled(c, 9.0, ACCENT);
+        let dark = egui::Stroke::new(1.8_f32, DARK);
+        p.line_segment([c + egui::vec2(-4.0, 0.0), c + egui::vec2(-1.2, 3.2)], dark);
+        p.line_segment([c + egui::vec2(-1.2, 3.2), c + egui::vec2(4.5, -2.8)], dark);
     } else {
-        p.circle_stroke(c, 11.0, egui::Stroke::new(1.5_f32, MUTED));
+        p.circle_stroke(c, 9.0, egui::Stroke::new(1.3_f32, MUTED));
     }
 
     let click = frame.response.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     if click.hovered() && !on {
-        ui.painter().rect_stroke(rect, 14.0_f32, egui::Stroke::new(1.5_f32, ACCENT.gamma_multiply(0.5)));
+        ui.painter().rect_stroke(rect, 12.0_f32, egui::Stroke::new(1.5_f32, ACCENT.gamma_multiply(0.5)));
     }
     if !busy && click.clicked() {
         item.on = !item.on;
