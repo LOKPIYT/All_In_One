@@ -454,7 +454,6 @@ fn draw_app_icon(p: &egui::Painter, rect: egui::Rect, name: &str, is_driver: boo
         let blue = Color32::from_rgb(66, 133, 244);
         let red = Color32::from_rgb(234, 67, 53);
         let yellow = Color32::from_rgb(251, 188, 5);
-        let green = Color32::from_rgb(52, 168, 83);
         
         p.circle_filled(center, size * 0.5, Color32::WHITE);
         // Three colored segments
