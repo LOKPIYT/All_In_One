@@ -1,0 +1,318 @@
+═══════════════════════════════════════════════════════════════════════════════
+  ALL IN ONE - ARCHITECTURE DIAGRAM
+═══════════════════════════════════════════════════════════════════════════════
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                              APPLICATION ENTRY                              │
+│                                                                             │
+│  main.rs                                                                    │
+│  ├─ App State Management                                                    │
+│  ├─ UI Rendering (egui)                                                     │
+│  ├─ Page Navigation                                                         │
+│  └─ Event Handling                                                          │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                      │
+                    ┌─────────────────┼─────────────────┐
+                    │                 │                 │
+                    ▼                 ▼                 ▼
+┌───────────────────────────┐  ┌───────────────┐  ┌────────────────┐
+│      SOURCE MODULE        │  │   AI MODULE   │  │  INSTALL MODULE│
+│                           │  │               │  │                │
+│  source.rs                │  │   ai.rs       │  │  install.rs    │
+│  ├─ Settings              │  │   ├─ Claude   │  │  ├─ Execute    │
+│  ├─ GitHub                │  │   ├─ GPT      │  │  ├─ Silent     │
+│  ├─ Google Drive          │  │   └─ Gemini   │  │  ├─ Drivers    │
+│  └─ Download              │  │               │  │  └─ Restore    │
+└───────────────────────────┘  └───────────────┘  └────────────────┘
+            │                           │                  │
+            │                           │                  │
+            ▼                           ▼                  ▼
+┌───────────────────────────┐  ┌───────────────┐  ┌────────────────┐
+│     GITHUB MODULE         │  │   HW MODULE   │  │  DRIVE MODULE  │
+│                           │  │               │  │                │
+│  github.rs                │  │   hw.rs       │  │  drive.rs      │
+│  ├─ List Files            │  │   ├─ CPU      │  │  ├─ List Files │
+│  ├─ Parse Repo            │  │   ├─ GPU      │  │  ├─ Folder ID  │
+│  └─ Release Assets        │  │   ├─ RAM      │  │  └─ Download   │
+└───────────────────────────┘  │   └─ OS       │  └────────────────┘
+                               └───────────────┘
+
+═══════════════════════════════════════════════════════════════════════════════
+  UI STRUCTURE
+═══════════════════════════════════════════════════════════════════════════════
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  ┌─────────────┬────────────────────────────────────────────────────────┐   │
+│  │  SIDEBAR    │                   MAIN CONTENT                         │   │
+│  │             │                                                        │   │
+│  │  ┌─────┐    │  ┌──────────────────────────────────────────────┐      │   │
+│  │  │Logo │    │  │  Library Page                                │      │   │
+│  │  └─────┘    │  │  ├─ Hardware Chips                           │      │   │
+│  │             │  │  ├─ Search Bar                               │      │   │
+│  │  Categories │  │  ├─ Smart Pick                               │      │   │
+│  │  ├Everything│  │  └─ Item Cards                               │      │   │
+│  │  ├Drivers   │  │     ├─ Icon                                  │      │   │
+│  │  ├Apps      │  │     ├─ Name + Info                           │      │   │
+│  │  └Releases  │  │     ├─ Selection ✓                           │      │   │
+│  │             │  │     └─ Status                                │      │   │
+│  │  Settings   │  └──────────────────────────────────────────────┘      │   │
+│  │             │                                                        │   │
+│  │  ┌─────┐    │  ┌──────────────────────────────────────────────┐      │   │
+│  │  │Conn │    │  │  Settings Page                               │      │   │
+│  │  │Info │    │  │  ├─ Source Card                              │      │   │
+│  │  └─────┘    │  │  ├─ Smart Pick Card                          │      │   │
+│  │             │  │  │  ├─ AI Provider Selection                 │      │   │
+│  │             │  │  │  └─ API Key                               │      │   │
+│  │             │  │  └─ Installation Options Card                │      │   │
+│  │             │  │     ├─ Restore Point Toggle                  │      │   │
+│  │             │  │     └─ Auto-Load Toggle                      │      │   │
+│  └─────────────┴────────────────────────────────────────────────────────┘   │
+│                                                                             │
+│  ┌─────────────────────────────────────────────────────────────────────┐    │
+│  │  BOTTOM BAR                                                         │    │
+│  │  [Progress Bar] | X selected | XXX MB | [Install] [Cancel]          │    │
+│  └─────────────────────────────────────────────────────────────────────┘    │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+═══════════════════════════════════════════════════════════════════════════════
+  DATA FLOW
+═══════════════════════════════════════════════════════════════════════════════
+
+┌──────────────┐      ┌──────────────┐      ┌──────────────┐
+│   Settings   │─────▶│    Source    │─────▶│  Item List   │
+│              │      │  (GitHub/     │      │              │
+│ - Repo       │      │   Drive)      │      │ - Files      │
+│ - Token      │      │              │      │ - Categories │
+│ - AI Key     │      │              │      │ - Metadata   │
+└──────────────┘      └──────────────┘      └──────────────┘
+                                                     │
+                                                     ▼
+┌──────────────┐      ┌──────────────┐      ┌──────────────┐
+│  Installed   │◀────│  Installer   │◀─────│   Selected   │
+│              │      │              │      │    Items     │
+│ - Status     │      │ - Download   │      │              │
+│ - Messages   │      │ - Execute    │      │ - User Pick  │
+│ - Errors     │      │ - Track      │      │ - AI Pick    │
+└──────────────┘      └──────────────┘      └──────────────┘
+
+═══════════════════════════════════════════════════════════════════════════════
+  AI PROVIDER ARCHITECTURE
+═══════════════════════════════════════════════════════════════════════════════
+
+                        ┌─────────────────┐
+                        │  Smart Pick UI  │
+                        │  - Goal Input   │
+                        │  - Provider ○   │
+                        └────────┬────────┘
+                                 │
+                        ┌────────▼────────┐
+                        │  AI Module      │
+                        │  - Validate Key │
+                        │  - Route Call   │
+                        └────────┬────────┘
+                                 │
+              ┌──────────────────┼──────────────────┐
+              │                  │                  │
+         ┌────▼────┐       ┌────▼────┐       ┌────▼────┐
+         │ Claude  │       │   GPT   │       │ Gemini  │
+         │ API     │       │   API   │       │  API    │
+         │         │       │         │       │         │
+         │ Tool    │       │Function │       │ JSON    │
+         │ Calling │       │ Calling │       │ Schema  │
+         └────┬────┘       └────┬────┘       └────┬────┘
+              │                  │                  │
+              └──────────────────┼──────────────────┘
+                                 │
+                        ┌────────▼────────┐
+                        │ Validate Pick   │
+                        │ - Check IDs     │
+                        │ - Limit Reasons │
+                        └────────┬────────┘
+                                 │
+                        ┌────────▼────────┐
+                        │  Apply to UI    │
+                        │  - Set Selected │
+                        │  - Show Reasons │
+                        └─────────────────┘
+
+═══════════════════════════════════════════════════════════════════════════════
+  INSTALLATION FLOW
+═══════════════════════════════════════════════════════════════════════════════
+
+User Clicks "Install"
+         │
+         ▼
+┌────────────────────┐
+│  Confirm Dialog    │
+│  "Click to confirm"│
+└────────┬───────────┘
+         │
+         ▼
+┌────────────────────┐       ┌─────────────────┐
+│ Optional Restore   │──NO──▶│ Start Install   │
+│ Point Creation     │       └─────────┬────────┘
+└────────┬───────────┘                 │
+         │YES                          │
+         ▼                             │
+┌────────────────────┐                 │
+│ Create Restore Pt  │                 │
+└────────┬───────────┘                 │
+         │                             │
+         └─────────────────────────────┘
+                                       │
+         ┌─────────────────────────────┘
+         │
+         ▼
+┌────────────────────┐
+│  For Each Item:    │
+│  ┌──────────────┐  │       ┌──────────────┐
+│  │ Check Cancel │──YES────▶│ Stop & Exit  │
+│  └──────┬───────┘  │       └──────────────┘
+│         │NO        │
+│         ▼          │
+│  ┌──────────────┐  │
+│  │  Download    │  │
+│  │  (progress%) │  │
+│  └──────┬───────┘  │
+│         │          │
+│         ▼          │
+│  ┌──────────────┐  │
+│  │  Install     │  │
+│  │  (silent)    │  │
+│  └──────┬───────┘  │
+│         │          │
+│         ▼          │
+│  ┌──────────────┐  │
+│  │ Update Status│  │
+│  └──────┬───────┘  │
+│         │          │
+│         ▼          │
+│  [Next Item]       │
+└────────────────────┘
+         │
+         ▼
+┌────────────────────┐
+│   All Done!        │
+│   Show Summary     │
+└────────────────────┘
+
+═══════════════════════════════════════════════════════════════════════════════
+  STATE MANAGEMENT
+═══════════════════════════════════════════════════════════════════════════════
+
+App
+├─ settings: Settings          (what user is editing)
+├─ active: Settings            (what's currently loaded)
+├─ state: Arc<Mutex<State>>    (shared runtime state)
+├─ page: Page                  (Library or Settings)
+├─ tab: String                 (current category)
+└─ confirm: bool               (install confirmation)
+
+State (shared between threads)
+├─ items: Vec<Item>            (all installers)
+├─ message: String             (status message)
+├─ failed: bool                (error state)
+├─ busy: bool                  (operation in progress)
+├─ loading: bool               (initial load)
+├─ total: usize                (install count)
+├─ done: usize                 (completed count)
+├─ hw: Option<Hardware>        (detected hardware)
+└─ cancel_install: Arc<Mutex>  (cancellation flag)
+
+Settings (persistent)
+├─ source: Source              (Default/GitHub/Drive)
+├─ repo: String                (GitHub repo)
+├─ token: String               (GitHub token)
+├─ link: String                (Drive link)
+├─ key: String                 (Drive API key)
+├─ llm: String                 (AI API key)
+├─ ai_provider: AIProvider     (Claude/GPT/Gemini)
+├─ auto_load: bool             (load on startup)
+└─ restore_point: bool         (create restore point)
+
+═══════════════════════════════════════════════════════════════════════════════
+  THREADING MODEL
+═══════════════════════════════════════════════════════════════════════════════
+
+Main UI Thread (egui)
+         │
+         ├──▶ Spawn: Load Thread
+         │    ├─ Connect to source
+         │    ├─ List files
+         │    ├─ Parse metadata
+         │    └─ Update state → Repaint
+         │
+         ├──▶ Spawn: Hardware Detection
+         │    ├─ Detect CPU
+         │    ├─ Detect GPU
+         │    ├─ Detect RAM
+         │    └─ Update state → Repaint
+         │
+         ├──▶ Spawn: Smart Pick
+         │    ├─ Call AI API
+         │    ├─ Parse response
+         │    ├─ Validate picks
+         │    └─ Update state → Repaint
+         │
+         └──▶ Spawn: Installation
+              ├─ Create restore point?
+              ├─ For each item:
+              │  ├─ Check cancellation
+              │  ├─ Download (with progress)
+              │  ├─ Install (silent)
+              │  └─ Update state → Repaint
+              └─ Complete → Repaint
+
+All threads communicate via Arc<Mutex<State>>
+All threads call ctx.request_repaint() after state changes
+
+═══════════════════════════════════════════════════════════════════════════════
+  FILE STRUCTURE
+═══════════════════════════════════════════════════════════════════════════════
+
+All_In_One/
+├─ src/
+│  ├─ main.rs          (UI, state, navigation)
+│  ├─ ai.rs            (Claude, GPT, Gemini)
+│  ├─ source.rs        (Settings, download)
+│  ├─ github.rs        (GitHub API, list files)
+│  ├─ drive.rs         (Google Drive API)
+│  ├─ install.rs       (Execute, restore point)
+│  └─ hw.rs            (Hardware detection)
+│
+├─ Cargo.toml          (Dependencies)
+├─ build.rs            (Build script, icon)
+├─ icon.ico            (Optional app icon)
+│
+└─ Documentation/
+   ├─ NEW_FEATURES.md
+   ├─ IMPLEMENTATION_SUMMARY.md
+   ├─ QUICK_REFERENCE.md
+   ├─ CODE_SNIPPETS.md
+   ├─ UI_CHANGES_GUIDE.md
+   ├─ MIGRATION_GUIDE.md
+   ├─ COMPLETE_FEATURES.md
+   ├─ FINAL_UPDATES.md
+   ├─ README_UPDATES.md
+   └─ ARCHITECTURE.txt
+
+═══════════════════════════════════════════════════════════════════════════════
+  DEPENDENCIES
+═══════════════════════════════════════════════════════════════════════════════
+
+eframe (0.29)       → GUI framework (egui)
+ureq (2)            → HTTP client
+zip (2)             → ZIP extraction
+serde_json (1)      → JSON parsing
+serde (1)           → Serialization
+sysinfo (0.31)      → System information
+wmi (0.13)          → Windows Management
+winreg (0.52)       → Windows Registry
+
+Build Dependencies:
+embed-manifest (1)  → Windows manifest
+winres (0.1)        → Icon embedding
+
+═══════════════════════════════════════════════════════════════════════════════
+  END OF ARCHITECTURE
+═══════════════════════════════════════════════════════════════════════════════

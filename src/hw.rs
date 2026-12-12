@@ -106,7 +106,6 @@ fn short_gpu(g: &Gpu) -> String {
 
 impl Hardware {
     /// e.g. "Ryzen 7 5800X • NVIDIA RTX 4070 • 32 GB RAM • Windows 11 • Desktop"
-    #[allow(dead_code)]
     pub fn summary(&self) -> String {
         let discrete = |g: &&Gpu| {
             let n = g.name.to_lowercase();

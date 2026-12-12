@@ -1,132 +1,149 @@
 #![windows_subsystem = "windows"]
 mod ai;
-mod config;
 mod drive;
 mod github;
 mod hw;
 mod install;
+mod source;
 
-use config::{Cfg, Source};
-use drive::{Item, Loc, Res};
-use eframe::egui::{self, Color32, FontFamily, RichText};
-use std::{collections::HashSet, fs, path::PathBuf, sync::{Arc, Mutex}, thread};
+use eframe::egui::{self, vec2, Align2, Color32, FontFamily, FontId, Margin, RichText, Sense, Stroke};
+use source::{Item, Settings, Source};
+use std::{collections::HashSet, fs, sync::{Arc, Mutex}, thread};
 
 // Shortest time the loading screen stays visible, in seconds
-const SPLASH_SECONDS: f64 = 1.6;
+const SPLASH_SECONDS: f64 = 1.4;
 
-// Palette
-const BG: Color32 = Color32::from_rgb(14, 17, 22);
-const SIDE: Color32 = Color32::from_rgb(18, 22, 29);
-const CARD: Color32 = Color32::from_rgb(24, 29, 38);
-const PICKED: Color32 = Color32::from_rgb(20, 42, 45);
-const LINE: Color32 = Color32::from_rgb(42, 49, 62);
-const INK: Color32 = Color32::from_rgb(232, 236, 242);
-const MUTED: Color32 = Color32::from_rgb(136, 146, 164);
-const ACCENT: Color32 = Color32::from_rgb(45, 212, 167);
-const DARK: Color32 = Color32::from_rgb(8, 24, 20);
-const RED: Color32 = Color32::from_rgb(255, 138, 128);
-const GREEN: Color32 = Color32::from_rgb(92, 214, 150);
-const AMBER: Color32 = Color32::from_rgb(255, 196, 92);
-
-const GAP: f32 = 10.0;
-const MIN_CARD: f32 = 180.0; // Made 3x smaller (was 290)
+// Palette: layered surfaces instead of outlines, one accent
+const BG: Color32 = Color32::from_rgb(13, 15, 21);
+const SIDE: Color32 = Color32::from_rgb(18, 20, 28);
+const SURFACE: Color32 = Color32::from_rgb(24, 27, 37);
+const RAISED: Color32 = Color32::from_rgb(33, 37, 50);
+const HOVER: Color32 = Color32::from_rgb(40, 45, 60);
+const PICKED: Color32 = Color32::from_rgb(29, 38, 70);
+const PICKED_HOVER: Color32 = Color32::from_rgb(34, 45, 82);
+const ACCENT: Color32 = Color32::from_rgb(98, 128, 255);
+const ACCENT_SOFT: Color32 = Color32::from_rgb(30, 38, 72);
+const INK: Color32 = Color32::from_rgb(237, 240, 248);
+const SOFT: Color32 = Color32::from_rgb(186, 192, 212);
+const MUTED: Color32 = Color32::from_rgb(122, 130, 154);
+const GOOD: Color32 = Color32::from_rgb(86, 212, 148);
+const WARN: Color32 = Color32::from_rgb(255, 184, 92);
+const BAD: Color32 = Color32::from_rgb(255, 122, 114);
+const DANGER: Color32 = Color32::from_rgb(214, 78, 78);
 
 #[derive(Default)]
 struct State { 
     items: Vec<Item>, 
     message: String, 
+    failed: bool, 
     busy: bool, 
     loading: bool, 
     total: usize, 
     done: usize, 
     hw: Option<hw::Hardware>,
+    cancel_install: Arc<Mutex<bool>>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(PartialEq)]
 enum Page { Library, Settings }
 
-struct App { 
-    cfg: Cfg, 
-    goal: String, 
-    state: Arc<Mutex<State>>, 
-    confirm: bool, 
-    tab: String, 
-    page: Page, 
-    search: String, 
+struct App {
+    settings: Settings, // what the Settings page is editing
+    active: Settings,   // what the library was loaded from
+    goal: String,
+    state: Arc<Mutex<State>>,
+    confirm: bool,
+    tab: String,
+    page: Page,
+    search: String,
     splash_from: Option<f64>,
-    fade_progress: f32, // 0.0 = splash, 1.0 = main UI
-    zoom_level: f32, // 1.0 = normal, 0.5 = tiny, 2.0 = large
 }
 
 fn head(text: &str, size: f32) -> RichText {
     RichText::new(text).size(size).family(FontFamily::Name("head".into()))
 }
 
-fn fetch(cfg: &Cfg, item: &Item, progress: impl Fn(u64)) -> Res<PathBuf> {
-    match item.loc {
-        Loc::Drive => drive::download(&cfg.key, item, progress),
-        _ => github::download(cfg, item, progress),
-    }
-}
-
 impl App {
     fn load(&mut self, ctx: &egui::Context) {
-        self.cfg.clean();
-        let cfg = self.cfg.clone();
+        let settings = self.settings.clone();
+        self.active = settings.clone();
         let (state, ctx) = (self.state.clone(), ctx.clone());
         self.confirm = false;
         self.tab.clear();
         self.page = Page::Library;
         self.splash_from = None;
-        { let mut s = state.lock().unwrap(); s.busy = true; s.loading = true; s.message.clear(); }
+        { let mut s = state.lock().unwrap(); s.busy = true; s.loading = true; s.message.clear(); s.failed = false; }
         thread::spawn(move || {
-            let mut items = Vec::new();
-            let result = match cfg.source {
-                Source::GitHub => github::list(&cfg, &mut items),
-                Source::Drive => drive::list(&cfg.key, &drive::folder_id(&cfg.link), "General", 0, &mut items),
-            };
-            // Drivers first, then by folder name
-            items.sort_by_key(|i| (!i.category.eq_ignore_ascii_case("drivers"), i.category.clone()));
-            let empty = items.is_empty();
+            let saved = settings.save();
+            let result = settings.list();
             let mut s = state.lock().unwrap();
             s.loading = false;
-            s.message = match result {
-                Ok(()) => match cfg.save() {
-                    Ok(()) if empty => cfg.empty_hint(),
-                    Ok(()) => String::new(),
-                    Err(e) => format!("Loaded, but settings were not saved: {e}"),
-                },
-                Err(e) => format!("Could not load: {e}"),
-            };
-            s.items = items;
             s.busy = false;
+            match result {
+                Ok(mut items) => {
+                    // Drivers first, then by folder name, then by file name
+                    items.sort_by_key(|i| (!i.category.eq_ignore_ascii_case("drivers"), i.category.to_lowercase(), i.name.to_lowercase()));
+                    s.message = match (items.is_empty(), saved) {
+                        (true, _) => { s.failed = true; "Connected, but no .exe, .msi, .msix or .zip files were found.".into() }
+                        (false, Err(e)) => format!("Loaded, but settings were not saved: {e}"),
+                        (false, Ok(())) => String::new(),
+                    };
+                    s.items = items;
+                }
+                Err(e) => { s.failed = true; s.items.clear(); s.message = format!("Could not connect: {e}"); }
+            }
             ctx.request_repaint();
         });
     }
 
     fn install(&self, ctx: &egui::Context) {
-        let (cfg, state, ctx) = (self.cfg.clone(), self.state.clone(), ctx.clone());
+        let (settings, state, ctx) = (self.active.clone(), self.state.clone(), ctx.clone());
         state.lock().unwrap().busy = true;
         thread::spawn(move || {
             let queue: Vec<(usize, Item)> = state.lock().unwrap().items.iter().cloned()
                 .enumerate().filter(|(_, i)| i.on).collect();
-            { let mut s = state.lock().unwrap(); s.total = queue.len(); s.done = 0; s.message = "Creating a restore point...".into(); }
+            { 
+                let mut s = state.lock().unwrap(); 
+                s.total = queue.len(); 
+                s.done = 0; 
+                s.failed = false; 
+                *s.cancel_install.lock().unwrap() = false;
+                if settings.restore_point {
+                    s.message = "Creating a restore point...".into();
+                } else {
+                    s.message = "Starting installation...".into();
+                }
+            }
             ctx.request_repaint();
-            let note = match install::restore_point() {
+            let note = match install::restore_point(settings.restore_point) {
                 Ok(()) => String::new(),
                 Err(e) => format!("No restore point created ({e})"),
             };
-            state.lock().unwrap().message = note.clone();
+            state.lock().unwrap().message = if note.is_empty() { "Installing...".into() } else { format!("Installing... {note}") };
+            ctx.request_repaint();
+            
             for (n, item) in queue {
+                // Check for cancellation
+                if *state.lock().unwrap().cancel_install.lock().unwrap() {
+                    state.lock().unwrap().message = "Installation cancelled by user.".into();
+                    state.lock().unwrap().failed = true;
+                    break;
+                }
+                
                 let set = |text: String| { state.lock().unwrap().items[n].status = text; ctx.request_repaint(); };
-                let result = fetch(&cfg, &item, |p| set(format!("Downloading {p}%")))
+                let result = source::download(&settings, &item, |p| set(format!("Downloading {p}%")))
                     .and_then(|path| { set("Installing".into()); install::run(&path) });
                 set(result.unwrap_or_else(|e| format!("Failed: {e}")));
                 state.lock().unwrap().done += 1;
+                ctx.request_repaint();
             }
             let mut s = state.lock().unwrap();
-            s.busy = false;
-            s.message = if note.is_empty() { "Finished".into() } else { format!("Finished. {note}") };
+            if !*s.cancel_install.lock().unwrap() {
+                s.busy = false;
+                s.message = if note.is_empty() { "All done.".into() } else { format!("All done. {note}") };
+            } else {
+                s.busy = false;
+            }
             ctx.request_repaint();
         });
     }
@@ -141,610 +158,500 @@ impl App {
     }
 
     fn smart_pick(&self, ctx: &egui::Context) {
-        let (llm, goal) = (self.cfg.llm.trim().to_string(), self.goal.trim().to_string());
+        let (provider, llm, goal) = (self.active.ai_provider, self.active.llm.trim().to_string(), self.goal.trim().to_string());
         let (state, ctx) = (self.state.clone(), ctx.clone());
         let (profile, items) = {
             let mut s = state.lock().unwrap();
             let Some(profile) = s.hw.clone() else { return };
             s.busy = true;
+            s.failed = false;
             s.message = "Smart Pick is choosing for this PC...".into();
             (profile, s.items.clone())
         };
         thread::spawn(move || {
             let goal = if goal.is_empty() { "general use".to_string() } else { goal };
-            let result = ai::pick(&llm, &profile, &goal, &items);
+            let result = ai::pick(provider, &llm, &profile, &goal, &items);
             let mut guard = state.lock().unwrap();
             let s = &mut *guard;
-            let message = match result {
+            s.message = match result {
                 Ok(pick) => {
                     let chosen: HashSet<&String> = pick.selected_item_ids.iter().collect();
                     for item in s.items.iter_mut() {
                         item.on = chosen.contains(&item.id);
                         item.reason = pick.item_reasons.get(&item.id).cloned().unwrap_or_default();
                     }
-                    format!("Smart Pick selected {} of {} items", chosen.len(), s.items.len())
+                    format!("Smart Pick selected {} of {} items.", chosen.len(), s.items.len())
                 }
-                Err(e) => format!("Smart Pick failed: {e}"),
+                Err(e) => { s.failed = true; format!("Smart Pick failed: {e}") }
             };
-            s.message = message;
             s.busy = false;
             ctx.request_repaint();
         });
     }
 }
 
-// ---------- loading screen with real rotating app icon ----------
-
-// Draw the real All_In_One app icon (4-block grid logo) - rotates as one unit
-fn draw_real_app_icon(p: &egui::Painter, center: egui::Pos2, size: f32, angle: f32, lift: f32) {
-    let (sin, cos) = angle.sin_cos();
-    let half = size * 0.5;
-    
-    let icon_center = center - egui::vec2(0.0, lift);
-    
-    // Draw background square rotated as polygon
-    let square_corners = [(-half, -half), (half, -half), (half, half), (-half, half)];
-    let mut rotated_square: Vec<egui::Pos2> = Vec::new();
-    for (dx, dy) in square_corners {
-        let rotated_x = dx * cos - dy * sin;
-        let rotated_y = dx * sin + dy * cos;
-        rotated_square.push(icon_center + egui::vec2(rotated_x, rotated_y));
-    }
-    p.add(egui::Shape::convex_polygon(rotated_square, ACCENT, egui::Stroke::NONE));
-    
-    // Four blocks - all rotated together
-    let block_size = size * 0.28;
-    let positions = [
-        (-half * 0.5, -half * 0.5),  // Top-left
-        (half * 0.5, -half * 0.5),   // Top-right
-        (-half * 0.5, half * 0.5),   // Bottom-left
-        (half * 0.5, half * 0.5),    // Bottom-right
-    ];
-    
-    for (dx, dy) in positions {
-        let rotated_x = dx * cos - dy * sin;
-        let rotated_y = dx * sin + dy * cos;
-        let block_center = icon_center + egui::vec2(rotated_x, rotated_y);
-        
-        // Rotate block corners
-        let bh = block_size * 0.5;
-        let block_corners = [(-bh, -bh), (bh, -bh), (bh, bh), (-bh, bh)];
-        let mut rotated_block: Vec<egui::Pos2> = Vec::new();
-        for (bdx, bdy) in block_corners {
-            let rot_bx = bdx * cos - bdy * sin;
-            let rot_by = bdx * sin + bdy * cos;
-            rotated_block.push(block_center + egui::vec2(rot_bx, rot_by));
-        }
-        p.add(egui::Shape::convex_polygon(rotated_block, DARK, egui::Stroke::NONE));
-    }
-}
-
-// Rotating real app icon with smooth motion blur
-fn rotating_icon(p: &egui::Painter, center: egui::Pos2, t: f32, size: f32) {
-    use std::f32::consts::{FRAC_PI_2, PI};
-    
-    let smooth = |x: f32| {
-        let x = x.clamp(0.0, 1.0);
-        x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
-    };
-    
-    let u = (t / 0.8).rem_euclid(1.0) / 0.9;
-    let past = 0.42;
-    let angle = if u < 0.6 {
-        smooth(u / 0.6) * (FRAC_PI_2 + past)
-    } else {
-        FRAC_PI_2 + past * (1.0 - smooth((u - 0.6) / 0.4))
-    };
-    
-    let lift = (smooth(u / 0.6) * PI).sin() * 20.0;
-    
-    // Motion blur trail
-    for k in (1..=12).rev() {
-        let trail_t = t - k as f32 * 0.008;
-        let trail_u = (trail_t / 0.8).rem_euclid(1.0) / 0.9;
-        let trail_angle = if trail_u < 0.6 {
-            smooth(trail_u / 0.6) * (FRAC_PI_2 + past)
-        } else {
-            FRAC_PI_2 + past * (1.0 - smooth((trail_u - 0.6) / 0.4))
-        };
-        let trail_lift = (smooth(trail_u / 0.6) * PI).sin() * 20.0;
-        
-        let alpha = 0.12 * (1.0 - k as f32 / 13.0);
-        // Draw faded trail with transparency
-        let faded_center = center + egui::vec2(0.0, 0.0);
-        draw_real_app_icon_alpha(p, faded_center, size, trail_angle, trail_lift, alpha);
-    }
-    
-    // Main icon (full brightness)
-    draw_real_app_icon(p, center, size, angle, lift);
-}
-
-// Helper to draw icon with alpha for motion blur
-fn draw_real_app_icon_alpha(p: &egui::Painter, center: egui::Pos2, size: f32, angle: f32, lift: f32, alpha: f32) {
-    let (sin, cos) = angle.sin_cos();
-    let half = size * 0.5;
-    let icon_center = center - egui::vec2(0.0, lift);
-    
-    // Background square with alpha
-    let square_corners = [(-half, -half), (half, -half), (half, half), (-half, half)];
-    let mut rotated_square: Vec<egui::Pos2> = Vec::new();
-    for (dx, dy) in square_corners {
-        let rotated_x = dx * cos - dy * sin;
-        let rotated_y = dx * sin + dy * cos;
-        rotated_square.push(icon_center + egui::vec2(rotated_x, rotated_y));
-    }
-    p.add(egui::Shape::convex_polygon(rotated_square, ACCENT.gamma_multiply(alpha), egui::Stroke::NONE));
-    
-    let block_size = size * 0.28;
-    let positions = [
-        (-half * 0.5, -half * 0.5),
-        (half * 0.5, -half * 0.5),
-        (-half * 0.5, half * 0.5),
-        (half * 0.5, half * 0.5),
-    ];
-    
-    for (dx, dy) in positions {
-        let rotated_x = dx * cos - dy * sin;
-        let rotated_y = dx * sin + dy * cos;
-        let block_center = icon_center + egui::vec2(rotated_x, rotated_y);
-        
-        let bh = block_size * 0.5;
-        let block_corners = [(-bh, -bh), (bh, -bh), (bh, bh), (-bh, bh)];
-        let mut rotated_block: Vec<egui::Pos2> = Vec::new();
-        for (bdx, bdy) in block_corners {
-            let rot_bx = bdx * cos - bdy * sin;
-            let rot_by = bdx * sin + bdy * cos;
-            rotated_block.push(block_center + egui::vec2(rot_bx, rot_by));
-        }
-        p.add(egui::Shape::convex_polygon(rotated_block, DARK.gamma_multiply(alpha), egui::Stroke::NONE));
-    }
-}
+// ---------- loading screen ----------
 
 fn splash(ui: &mut egui::Ui, title: &str) {
     let t = ui.input(|i| i.time) as f32;
-    let center = ui.max_rect().center() - egui::vec2(0.0, 30.0);
+    let center = ui.max_rect().center() - vec2(0.0, 40.0);
     let p = ui.painter();
 
-    // Large rotating app icon with motion blur (no dots)
-    rotating_icon(p, center, t, 100.0);
-
-    // Title and tips below icon
-    p.text(center + egui::vec2(0.0, 90.0), egui::Align2::CENTER_CENTER, title, egui::FontId::proportional(18.0), INK);
+    // Bouncy rotation animation - spins fast, overshoots, bounces back
+    let cycle_duration = 1.5; // seconds per cycle
+    let cycle_progress = (t / cycle_duration).fract();
     
+    // Smooth easing function with overshoot and bounce
+    let angle = if cycle_progress < 0.4 {
+        // Fast spin forward (0 to 1.3 rotations)
+        let progress = cycle_progress / 0.4;
+        let eased = progress * progress * (3.0 - 2.0 * progress); // Smooth acceleration
+        eased * std::f32::consts::TAU * 1.3 // 1.3 full rotations (overshoot)
+    } else if cycle_progress < 0.7 {
+        // Bounce back
+        let progress = (cycle_progress - 0.4) / 0.3;
+        let bounce = (progress * std::f32::consts::PI).sin(); // Sine wave for bounce
+        std::f32::consts::TAU * (1.3 - bounce * 0.3) // Oscillate back
+    } else {
+        // Settle to full rotation
+        let progress = (cycle_progress - 0.7) / 0.3;
+        let eased = 1.0 - (1.0 - progress) * (1.0 - progress);
+        std::f32::consts::TAU * (1.0 + (1.0 - eased) * 0.05) // Gentle settle
+    };
+    
+    let size = 80.0;
+    
+    // Soft glow under the icon
+    for r in (1..=6).rev() {
+        p.circle_filled(center + vec2(0.0, 4.0), size/2.0 + r as f32 * 10.0, ACCENT.gamma_multiply(0.012 * (7 - r) as f32));
+    }
+    
+    // Motion blur effect - draw faded copies
+    for k in (1..=8).rev() {
+        let alpha = 0.12 * (1.0 - k as f32 / 9.0);
+        let past_angle = angle - k as f32 * 0.03;
+        draw_rotated_icon(p, center, size, past_angle, ACCENT.gamma_multiply(alpha), alpha, 15.0); // Rounded corners
+    }
+    
+    // Main icon at current rotation with smooth rounded corners
+    draw_rotated_icon(p, center, size, angle, ACCENT, 1.0, 15.0);
+
+    // Loading dots
+    for i in 0..3 {
+        let wave = ((t * 8.0 - i as f32 * 0.8).sin() + 1.0) / 2.0;
+        let pos = center + vec2((i as f32 - 1.0) * 18.0, 66.0);
+        p.circle_filled(pos, 3.0 + wave * 2.5, INK.gamma_multiply(0.3 + wave * 0.7));
+    }
+
     let tips = [
         "Drivers are installed first.",
         "Click a card to select or skip it.",
-        "Your installers come from GitHub by default.",
         "Keep your Wi-Fi driver on the USB stick.",
+        "Folders in the repository become categories.",
     ];
     let tip = tips[(t / 3.0) as usize % tips.len()];
-    p.text(center + egui::vec2(0.0, 118.0), egui::Align2::CENTER_CENTER, tip, egui::FontId::proportional(13.0), MUTED);
+    p.text(center + vec2(0.0, 106.0), Align2::CENTER_CENTER, title, FontId::new(19.0, FontFamily::Name("head".into())), INK);
+    p.text(center + vec2(0.0, 134.0), Align2::CENTER_CENTER, tip, FontId::proportional(13.0), MUTED);
     ui.ctx().request_repaint();
 }
 
-// ---------- small building blocks ----------
-
-fn primary(text: &str, w: f32, h: f32) -> impl egui::Widget {
-    egui::Button::new(RichText::new(text).size(12.5).color(DARK).strong())
-        .fill(ACCENT).rounding(18.0).min_size(egui::vec2(w, h))
+// Helper function to draw the icon at a specific rotation with rounded corners
+fn draw_rotated_icon(p: &egui::Painter, center: egui::Pos2, size: f32, angle: f32, bg_color: Color32, alpha: f32, rounding: f32) {
+    let (sin, cos) = angle.sin_cos();
+    
+    // Transform a point by rotation around center
+    let rotate = |offset: egui::Vec2| -> egui::Pos2 {
+        let x = offset.x * cos - offset.y * sin;
+        let y = offset.x * sin + offset.y * cos;
+        center + vec2(x, y)
+    };
+    
+    // Draw background square (rotated) with rounded corners
+    let half = size / 2.0;
+    let corners = [
+        rotate(vec2(-half, -half)),
+        rotate(vec2(half, -half)),
+        rotate(vec2(half, half)),
+        rotate(vec2(-half, half)),
+    ];
+    
+    // Create rounded rectangle using path
+    let _rect_center = center;
+    let _rect = egui::Rect::from_center_size(_rect_center, vec2(size, size));
+    
+    // Use painter's rect with rounding (need to handle rotation differently)
+    // For rotated rounded rect, we'll use a mesh
+    use egui::epaint::PathShape;
+    let mut path = Vec::new();
+    
+    // Create rounded corners manually
+    let corner_segments = 8;
+    let corner_radius = rounding;
+    
+    for corner_idx in 0..4 {
+        let corner_angle = corner_idx as f32 * std::f32::consts::FRAC_PI_2;
+        
+        // Corner position in local space
+        let corner_offset = vec2(
+            if corner_idx == 0 || corner_idx == 3 { half - corner_radius } else { -half + corner_radius },
+            if corner_idx < 2 { -half + corner_radius } else { half - corner_radius }
+        );
+        
+        // Add arc for rounded corner
+        for seg in 0..=corner_segments {
+            let seg_angle = corner_angle + (seg as f32 / corner_segments as f32) * std::f32::consts::FRAC_PI_2;
+            let arc_offset = vec2(seg_angle.cos(), seg_angle.sin()) * corner_radius;
+            let point_offset = corner_offset + arc_offset;
+            path.push(rotate(point_offset));
+        }
+    }
+    
+    p.add(PathShape::convex_polygon(path, bg_color, Stroke::NONE));
+    
+    // White squares positions (relative to icon center)
+    let square_offset = size / 10.0;
+    let big_square = size / 5.0;
+    let small_square = size / 7.0;
+    let inner_rounding = rounding * 0.4; // Proportional rounding for inner squares
+    
+    // Draw big square (top-left)
+    draw_rotated_rounded_rect(p, rotate(vec2(-square_offset, -square_offset)), big_square, angle, Color32::WHITE.gamma_multiply(alpha), inner_rounding);
+    
+    // Draw small squares
+    draw_rotated_rounded_rect(p, rotate(vec2(square_offset * 1.2, -square_offset)), small_square, angle, Color32::WHITE.gamma_multiply(0.6 * alpha), inner_rounding * 0.8);
+    draw_rotated_rounded_rect(p, rotate(vec2(-square_offset, square_offset * 1.2)), small_square, angle, Color32::WHITE.gamma_multiply(0.6 * alpha), inner_rounding * 0.8);
+    draw_rotated_rounded_rect(p, rotate(vec2(square_offset * 1.2, square_offset * 1.2)), small_square, angle, Color32::WHITE.gamma_multiply(0.35 * alpha), inner_rounding * 0.8);
 }
 
-fn ghost(text: &str) -> impl egui::Widget {
-    egui::Button::new(RichText::new(text).size(11.5).color(INK))
-        .fill(CARD).stroke(egui::Stroke::new(1.0_f32, LINE)).rounding(18.0).min_size(egui::vec2(0.0, 28.0))
+// Draw a rotated rounded rectangle
+fn draw_rotated_rounded_rect(p: &egui::Painter, center: egui::Pos2, size: f32, angle: f32, color: Color32, rounding: f32) {
+    let (sin, cos) = angle.sin_cos();
+    let half = size / 2.0;
+    let corner_segments = 6;
+    
+    let mut path = Vec::new();
+    
+    // Create rounded corners
+    for corner_idx in 0..4 {
+        let corner_angle = corner_idx as f32 * std::f32::consts::FRAC_PI_2;
+        
+        // Corner position in local space
+        let local_corner = vec2(
+            if corner_idx == 0 || corner_idx == 3 { half - rounding } else { -half + rounding },
+            if corner_idx < 2 { -half + rounding } else { half - rounding }
+        );
+        
+        // Add arc for rounded corner
+        for seg in 0..=corner_segments {
+            let seg_angle = corner_angle + (seg as f32 / corner_segments as f32) * std::f32::consts::FRAC_PI_2;
+            let arc_offset = vec2(seg_angle.cos(), seg_angle.sin()) * rounding;
+            let point = local_corner + arc_offset;
+            
+            // Rotate point
+            let rotated = vec2(
+                point.x * cos - point.y * sin,
+                point.x * sin + point.y * cos
+            );
+            
+            path.push(center + rotated);
+        }
+    }
+    
+    p.add(egui::epaint::PathShape::convex_polygon(path, color, Stroke::NONE));
 }
 
-fn pill(text: &str, active: bool) -> impl egui::Widget {
-    egui::Button::new(RichText::new(text).size(13.0).color(if active { DARK } else { MUTED }))
-        .fill(if active { ACCENT } else { CARD })
-        .stroke(egui::Stroke::new(1.0_f32, if active { ACCENT } else { LINE }))
-        .rounding(20.0).min_size(egui::vec2(0.0, 30.0))
-}
+// ---------- small widgets ----------
 
 fn brand(ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(egui::vec2(34.0, 34.0), egui::Sense::hover());
+        let (tile, _) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
         let p = ui.painter();
-        p.rect_filled(r, 10.0, ACCENT);
-        for (dx, dy) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-            let c = r.center() + egui::vec2(dx * 5.5, dy * 5.5);
-            p.rect_filled(egui::Rect::from_center_size(c, egui::vec2(8.0, 8.0)), 2.5, DARK);
-        }
+        p.rect_filled(tile, 11.0, ACCENT);
+        p.rect_filled(egui::Rect::from_center_size(tile.center() + vec2(-5.0, -5.0), vec2(11.0, 11.0)), 3.0, Color32::WHITE);
+        p.rect_filled(egui::Rect::from_center_size(tile.center() + vec2(6.0, -5.0), vec2(7.0, 7.0)), 2.0, Color32::WHITE.gamma_multiply(0.6));
+        p.rect_filled(egui::Rect::from_center_size(tile.center() + vec2(-5.0, 6.0), vec2(7.0, 7.0)), 2.0, Color32::WHITE.gamma_multiply(0.6));
+        p.rect_filled(egui::Rect::from_center_size(tile.center() + vec2(6.0, 6.0), vec2(7.0, 7.0)), 2.0, Color32::WHITE.gamma_multiply(0.35));
         ui.add_space(4.0);
         ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             ui.label(head("All in One", 20.0).color(INK));
-            ui.label(RichText::new("Installer hub").size(11.0).color(MUTED));
+            ui.label(RichText::new("PC setup").size(12.0).color(MUTED));
         });
     });
 }
 
-/// 0 = download arrow, 1 = gear
-fn icon(p: &egui::Painter, kind: u8, c: egui::Pos2, color: Color32) {
-    let s = egui::Stroke::new(1.8_f32, color);
-    if kind == 0 {
-        p.line_segment([c + egui::vec2(0.0, -7.0), c + egui::vec2(0.0, 4.0)], s);
-        p.line_segment([c + egui::vec2(-4.5, 0.0), c + egui::vec2(0.0, 5.0)], s);
-        p.line_segment([c + egui::vec2(4.5, 0.0), c + egui::vec2(0.0, 5.0)], s);
-        p.line_segment([c + egui::vec2(-7.0, 9.0), c + egui::vec2(7.0, 9.0)], s);
-    } else {
-        p.circle_stroke(c, 5.5, s);
-        p.circle_filled(c, 2.0, color);
-        for k in 0..8 {
-            let a = k as f32 * std::f32::consts::FRAC_PI_4;
-            let d = egui::vec2(a.cos(), a.sin());
-            p.line_segment([c + d * 6.5, c + d * 9.0], s);
-        }
-    }
+fn section(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(4.0);
+    ui.label(RichText::new(text).size(11.0).color(MUTED).strong());
+    ui.add_space(2.0);
 }
 
-fn nav(ui: &mut egui::Ui, kind: u8, text: &str, badge: Option<usize>, active: bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 44.0), egui::Sense::click());
-    let hover = resp.hovered();
+fn nav_row(ui: &mut egui::Ui, text: &str, count: Option<usize>, active: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let p = ui.painter();
-    if active || hover {
-        p.rect_filled(rect, 14.0, if active { ACCENT } else { CARD });
+    if active {
+        p.rect_filled(rect, 10.0, ACCENT_SOFT);
+        p.rect_filled(egui::Rect::from_min_size(rect.left_top() + vec2(0.0, 11.0), vec2(3.0, 16.0)), 2.0, ACCENT);
+    } else if resp.hovered() {
+        p.rect_filled(rect, 10.0, SURFACE);
     }
-    let color = if active { DARK } else if hover { INK } else { MUTED };
-    icon(p, kind, rect.left_center() + egui::vec2(24.0, 0.0), color);
-    p.text(rect.left_center() + egui::vec2(46.0, 0.0), egui::Align2::LEFT_CENTER, text,
-        egui::FontId::proportional(15.0), color);
-    if let Some(n) = badge {
-        let spot = egui::Rect::from_center_size(rect.right_center() - egui::vec2(26.0, 0.0), egui::vec2(34.0, 20.0));
-        p.rect_filled(spot, 10.0, if active { DARK.gamma_multiply(0.22) } else { LINE });
-        p.text(spot.center(), egui::Align2::CENTER_CENTER, n.to_string(), egui::FontId::proportional(12.0), color);
+    let color = if active { INK } else { SOFT };
+    p.text(rect.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, text, FontId::proportional(14.5), color);
+    if let Some(c) = count {
+        let text = c.to_string();
+        let galley = p.layout_no_wrap(text, FontId::proportional(12.0), if active { INK } else { MUTED });
+        let pill = egui::Rect::from_center_size(rect.right_center() - vec2(10.0 + galley.size().x / 2.0 + 6.0, 0.0),
+                                                vec2(galley.size().x + 14.0, 20.0));
+        p.rect_filled(pill, 10.0, if active { ACCENT.gamma_multiply(0.5) } else { SURFACE });
+        p.galley(pill.center() - galley.size() / 2.0, galley, INK);
     }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    resp.clicked()
 }
 
-fn banner(ui: &mut egui::Ui, text: &str) {
-    let bad = ["Could not", "failed", "Failed", "No installers", "No restore point"].iter().any(|w| text.contains(w));
-    let tint = if bad { RED } else { ACCENT };
-    egui::Frame::none().fill(tint.gamma_multiply(0.12)).stroke(egui::Stroke::new(1.0_f32, tint.gamma_multiply(0.4)))
-        .rounding(12.0).inner_margin(egui::vec2(12.0, 8.0)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(text).size(13.0).color(INK));
+fn primary(text: &str, fill: Color32) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(text.to_string()).size(14.5).color(Color32::WHITE).strong())
+        .fill(fill).rounding(12.0).min_size(vec2(0.0, 40.0))
+}
+
+fn field(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, secret: bool) {
+    ui.label(RichText::new(label).size(13.0).color(SOFT));
+    ui.add(egui::TextEdit::singleline(value).hint_text(hint).password(secret)
+        .margin(vec2(12.0, 10.0)).desired_width(f32::INFINITY));
+    ui.add_space(10.0);
+}
+
+fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::none().fill(SURFACE).rounding(18.0).inner_margin(20.0).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui)
+    }).inner
+}
+
+fn chip(ui: &mut egui::Ui, text: &str, color: Color32) {
+    egui::Frame::none().fill(SURFACE).rounding(20.0).inner_margin(vec2(10.0, 4.0)).show(ui, |ui| {
+        ui.label(RichText::new(text).size(12.5).color(color));
+    });
+}
+
+fn banner(ui: &mut egui::Ui, text: &str, failed: bool, busy: bool) {
+    let tint = if failed { BAD } else if busy { ACCENT } else { GOOD };
+    egui::Frame::none().fill(tint.gamma_multiply(0.12)).rounding(12.0).inner_margin(vec2(14.0, 10.0)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            if busy { ui.add(egui::Spinner::new().size(14.0).color(tint)); }
+            else {
+                let (dot, _) = ui.allocate_exact_size(vec2(10.0, 14.0), Sense::hover());
+                ui.painter().circle_filled(dot.center(), 4.0, tint);
+            }
+            ui.add(egui::Label::new(RichText::new(text).size(13.5).color(INK)).wrap());
         });
-    ui.add_space(8.0);
+    });
+    ui.add_space(12.0);
 }
 
-fn field(ui: &mut egui::Ui, label: &str, value: &mut String, secret: bool, hint: &str) {
-    ui.label(RichText::new(label).size(13.0).color(MUTED));
-    ui.add(egui::TextEdit::singleline(value).password(secret).hint_text(hint)
-        .margin(egui::vec2(12.0, 9.0)).desired_width(f32::INFINITY));
-    ui.add_space(6.0);
-}
-
-fn note(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).size(12.5).color(MUTED));
-}
-
-// Draw real-looking app icons using shapes (better than emoji)
-fn draw_app_icon(p: &egui::Painter, rect: egui::Rect, name: &str, is_driver: bool) {
-    let center = rect.center();
-    let size = rect.width();
-    let lower = name.to_lowercase();
-    
-    if is_driver {
-        // Wrench icon
-        let color = Color32::from_rgb(20, 140, 124);
-        p.rect_filled(rect, size * 0.25, color);
-        // Draw wrench shape
-        let s = size * 0.4;
-        p.line_segment(
-            [center + egui::vec2(-s*0.3, -s*0.3), center + egui::vec2(s*0.3, s*0.3)],
-            egui::Stroke::new(size * 0.15, Color32::WHITE)
-        );
-        p.circle_filled(center + egui::vec2(-s*0.3, -s*0.3), size * 0.12, Color32::WHITE);
-        p.circle_filled(center + egui::vec2(s*0.3, s*0.3), size * 0.12, Color32::WHITE);
-        return;
-    }
-    
-    // Firefox
-    if lower.contains("firefox") {
-        let orange = Color32::from_rgb(255, 149, 0);
-        let yellow = Color32::from_rgb(255, 200, 50);
-        p.circle_filled(center, size * 0.5, orange);
-        p.circle_filled(center + egui::vec2(size*0.1, -size*0.1), size * 0.35, yellow);
-        p.circle_filled(center + egui::vec2(-size*0.15, size*0.1), size * 0.25, Color32::from_rgb(200, 100, 0));
-        return;
-    }
-    
-    // Chrome
-    if lower.contains("chrome") {
-        let blue = Color32::from_rgb(66, 133, 244);
-        let red = Color32::from_rgb(234, 67, 53);
-        let yellow = Color32::from_rgb(251, 188, 5);
-        
-        p.circle_filled(center, size * 0.5, Color32::WHITE);
-        // Three colored segments
-        p.circle_filled(center + egui::vec2(0.0, -size*0.2), size * 0.2, blue);
-        p.circle_filled(center + egui::vec2(-size*0.17, size*0.1), size * 0.2, red);
-        p.circle_filled(center + egui::vec2(size*0.17, size*0.1), size * 0.2, yellow);
-        p.circle_filled(center, size * 0.25, blue);
-        return;
-    }
-    
-    // Discord
-    if lower.contains("discord") {
-        let discord_blue = Color32::from_rgb(88, 101, 242);
-        p.rect_filled(rect, size * 0.25, discord_blue);
-        // Controller shape
-        p.circle_filled(center + egui::vec2(-size*0.15, -size*0.05), size * 0.1, Color32::WHITE);
-        p.circle_filled(center + egui::vec2(size*0.15, -size*0.05), size * 0.1, Color32::WHITE);
-        // Smile
-        let mouth_y = size * 0.15;
-        p.line_segment(
-            [center + egui::vec2(-size*0.2, mouth_y), center + egui::vec2(size*0.2, mouth_y)],
-            egui::Stroke::new(size * 0.08, Color32::WHITE)
-        );
-        return;
-    }
-    
-    // Steam
-    if lower.contains("steam") {
-        let steam_dark = Color32::from_rgb(23, 26, 33);
-        let steam_blue = Color32::from_rgb(102, 192, 244);
-        p.rect_filled(rect, size * 0.2, steam_dark);
-        // Gear wheel
-        p.circle_filled(center, size * 0.35, steam_blue);
-        p.circle_filled(center, size * 0.2, steam_dark);
-        // Connecting arm
-        p.line_segment(
-            [center, center + egui::vec2(size*0.25, size*0.25)],
-            egui::Stroke::new(size * 0.1, steam_blue)
-        );
-        p.circle_filled(center + egui::vec2(size*0.25, size*0.25), size * 0.12, steam_blue);
-        return;
-    }
-    
-    // Git
-    if lower.contains("git") {
-        let git_orange = Color32::from_rgb(240, 80, 50);
-        p.rect_filled(rect, size * 0.2, git_orange);
-        // Diamond shape
-        let points = vec![
-            center + egui::vec2(0.0, -size*0.3),
-            center + egui::vec2(size*0.3, 0.0),
-            center + egui::vec2(0.0, size*0.3),
-            center + egui::vec2(-size*0.3, 0.0),
-        ];
-        p.add(egui::Shape::convex_polygon(points, Color32::WHITE, egui::Stroke::NONE));
-        return;
-    }
-    
-    // VS Code
-    if lower.contains("vscode") || lower.contains("code") {
-        let vscode_blue = Color32::from_rgb(0, 122, 204);
-        p.rect_filled(rect, size * 0.15, vscode_blue);
-        // VS Code chevron
-        let s = size * 0.35;
-        let points = vec![
-            center + egui::vec2(-s*0.3, -s),
-            center + egui::vec2(s*0.5, 0.0),
-            center + egui::vec2(-s*0.3, s),
-            center + egui::vec2(0.0, s*0.6),
-            center + egui::vec2(s*0.3, 0.0),
-            center + egui::vec2(0.0, -s*0.6),
-        ];
-        p.add(egui::Shape::convex_polygon(points, Color32::WHITE, egui::Stroke::NONE));
-        return;
-    }
-    
-    // Python
-    if lower.contains("python") {
-        let py_blue = Color32::from_rgb(55, 118, 171);
-        let py_yellow = Color32::from_rgb(255, 212, 59);
-        p.rect_filled(rect, size * 0.2, Color32::WHITE);
-        // Two snakes
-        p.circle_filled(center + egui::vec2(-size*0.12, -size*0.12), size * 0.18, py_blue);
-        p.circle_filled(center + egui::vec2(size*0.12, size*0.12), size * 0.18, py_yellow);
-        return;
-    }
-    
-    // Roblox
-    if lower.contains("roblox") {
-        let roblox_red = Color32::from_rgb(228, 20, 50);
-        p.rect_filled(rect, size * 0.15, roblox_red);
-        // Tilted square
-        let s = size * 0.3;
-        let angle = 0.3_f32;
-        let points = vec![
-            center + egui::vec2(-s * angle.cos(), -s * angle.sin()),
-            center + egui::vec2(s * angle.sin(), -s * angle.cos()),
-            center + egui::vec2(s * angle.cos(), s * angle.sin()),
-            center + egui::vec2(-s * angle.sin(), s * angle.cos()),
-        ];
-        p.add(egui::Shape::convex_polygon(points, Color32::WHITE, egui::Stroke::NONE));
-        return;
-    }
-    
-    // 7-Zip
-    if lower.contains("7zip") || lower.contains("7-zip") {
-        let zip_blue = Color32::from_rgb(0, 112, 192);
-        p.rect_filled(rect, size * 0.2, zip_blue);
-        // "7" shape
-        p.text(center, egui::Align2::CENTER_CENTER, "7", 
-            egui::FontId::proportional(size * 0.6), Color32::WHITE);
-        return;
-    }
-    
-    // OBS
-    if lower.contains("obs") {
-        let obs_dark = Color32::from_rgb(48, 51, 56);
-        p.rect_filled(rect, size * 0.2, obs_dark);
-        // Camera/circle
-        p.circle_filled(center, size * 0.35, Color32::WHITE);
-        p.circle_stroke(center, size * 0.25, egui::Stroke::new(size * 0.08, obs_dark));
-        return;
-    }
-    
-    // VLC
-    if lower.contains("vlc") {
-        let vlc_orange = Color32::from_rgb(255, 140, 0);
-        p.rect_filled(rect, size * 0.2, vlc_orange);
-        // Traffic cone
-        let cone_points = vec![
-            center + egui::vec2(0.0, -size*0.35),
-            center + egui::vec2(size*0.25, size*0.2),
-            center + egui::vec2(-size*0.25, size*0.2),
-        ];
-        p.add(egui::Shape::convex_polygon(cone_points, Color32::WHITE, egui::Stroke::NONE));
-        // Base
-        p.rect_filled(
-            egui::Rect::from_center_size(center + egui::vec2(0.0, size*0.3), egui::vec2(size*0.6, size*0.15)),
-            size * 0.05,
-            Color32::WHITE
-        );
-        return;
-    }
-    
-    // Default - generic app icon
-    let (emoji, color) = get_app_icon(name, is_driver);
-    p.rect_filled(rect, size * 0.25, color);
-    p.text(center, egui::Align2::CENTER_CENTER, emoji, 
-        egui::FontId::proportional(size * 0.55), Color32::WHITE);
-}
-fn get_app_icon(name: &str, is_driver: bool) -> (&'static str, Color32) {
-    if is_driver {
-        return ("🔧", Color32::from_rgb(20, 140, 124));
-    }
-    
-    let lower = name.to_lowercase();
-    
-    // Browsers
-    if lower.contains("firefox") { return ("🦊", Color32::from_rgb(255, 149, 0)); }
-    if lower.contains("chrome") { return ("🌐", Color32::from_rgb(66, 133, 244)); }
-    if lower.contains("edge") { return ("🌊", Color32::from_rgb(0, 120, 215)); }
-    if lower.contains("brave") { return ("🦁", Color32::from_rgb(251, 85, 46)); }
-    
-    // Communication
-    if lower.contains("discord") { return ("💬", Color32::from_rgb(88, 101, 242)); }
-    if lower.contains("slack") { return ("💼", Color32::from_rgb(74, 21, 75)); }
-    if lower.contains("zoom") { return ("📹", Color32::from_rgb(45, 140, 255)); }
-    if lower.contains("teams") { return ("👥", Color32::from_rgb(80, 70, 229)); }
-    
-    // Development
-    if lower.contains("git") { return ("📦", Color32::from_rgb(240, 80, 50)); }
-    if lower.contains("vscode") || lower.contains("code") { return ("💻", Color32::from_rgb(0, 122, 204)); }
-    if lower.contains("python") { return ("🐍", Color32::from_rgb(55, 118, 171)); }
-    if lower.contains("node") { return ("🟢", Color32::from_rgb(104, 160, 78)); }
-    if lower.contains("dotnet") || lower.contains(".net") { return ("⚙️", Color32::from_rgb(93, 68, 185)); }
-    if lower.contains("java") { return ("☕", Color32::from_rgb(237, 90, 36)); }
-    if lower.contains("docker") { return ("🐋", Color32::from_rgb(32, 139, 234)); }
-    if lower.contains("claude") { return ("🤖", Color32::from_rgb(217, 115, 68)); }
-    if lower.contains("blockbench") { return ("🎨", Color32::from_rgb(247, 174, 15)); }
-    
-    // Gaming
-    if lower.contains("steam") { return ("🎮", Color32::from_rgb(23, 26, 33)); }
-    if lower.contains("epic") { return ("🎯", Color32::from_rgb(18, 18, 18)); }
-    if lower.contains("roblox") { return ("🎪", Color32::from_rgb(228, 20, 50)); }
-    if lower.contains("minecraft") || lower.contains("modrinth") { return ("⛏️", Color32::from_rgb(94, 168, 0)); }
-    if lower.contains("gog") { return ("🎲", Color32::from_rgb(135, 95, 215)); }
-    
-    // Media
-    if lower.contains("vlc") { return ("🎥", Color32::from_rgb(255, 140, 0)); }
-    if lower.contains("spotify") { return ("🎵", Color32::from_rgb(30, 215, 96)); }
-    if lower.contains("obs") { return ("📹", Color32::from_rgb(48, 51, 56)); }
-    if lower.contains("audacity") { return ("🎙️", Color32::from_rgb(0, 83, 158)); }
-    if lower.contains("gimp") { return ("🖌️", Color32::from_rgb(90, 83, 76)); }
-    if lower.contains("photoshop") { return ("🎨", Color32::from_rgb(0, 112, 221)); }
-    
-    // Utilities
-    if lower.contains("7zip") || lower.contains("7-zip") { return ("📦", Color32::from_rgb(0, 112, 192)); }
-    if lower.contains("winrar") { return ("📚", Color32::from_rgb(0, 83, 183)); }
-    if lower.contains("notepad++") { return ("📝", Color32::from_rgb(144, 190, 90)); }
-    if lower.contains("qbittorrent") { return ("⬇️", Color32::from_rgb(50, 100, 255)); }
-    if lower.contains("winscp") { return ("📂", Color32::from_rgb(255, 180, 0)); }
-    if lower.contains("putty") { return ("⌨️", Color32::from_rgb(50, 50, 50)); }
-    if lower.contains("crystal") { return ("💎", Color32::from_rgb(50, 150, 220)); }
-    if lower.contains("clicker") { return ("👆", Color32::from_rgb(255, 100, 100)); }
-    if lower.contains("windhawk") { return ("🪝", Color32::from_rgb(80, 160, 240)); }
-    if lower.contains("shark") || lower.contains("aula") { return ("🖱️", Color32::from_rgb(220, 50, 80)); }
-    
-    // Default
-    ("📄", Color32::from_rgb(112, 84, 214))
-}
-
-// ---------- item card with real app icons ----------
-
-fn card(ui: &mut egui::Ui, item: &mut Item, w: f32, busy: bool, zoom: f32) -> bool {
-    let on = item.on;
-    let card_width = (w * zoom).max(120.0);
-    let icon_size = (28.0 * zoom).max(20.0);
-    let text_size = (13.0 * zoom).max(10.0);
-    let info_size = (10.5 * zoom).max(8.0);
-    
-    let frame = egui::Frame::none().fill(if on { PICKED } else { CARD })
-        .stroke(egui::Stroke::new(1.0_f32, if on { ACCENT } else { LINE }))
-        .rounding(12.0 * zoom).inner_margin(10.0 * zoom).show(ui, |ui| {
-            ui.set_width(card_width - 22.0 * zoom);
-            ui.set_min_height(50.0 * zoom);
-            let (name, ext) = item.name.rsplit_once('.').unwrap_or((&item.name, ""));
-            let driver = ext.eq_ignore_ascii_case("zip") || item.category.eq_ignore_ascii_case("drivers");
-            ui.horizontal(|ui| {
-                // Real app icon drawn with shapes
-                let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(icon_size, icon_size), egui::Sense::hover());
-                draw_app_icon(ui.painter(), icon_rect, name, driver);
-                
-                ui.add_space(3.0 * zoom);
-                ui.allocate_ui(egui::vec2((ui.available_width() - icon_size).max(60.0), icon_size), |ui| ui.vertical(|ui| {
-                    ui.add(egui::Label::new(RichText::new(name).size(text_size).color(INK)).truncate());
-                    let size_mb = item.size as f64 / 1_048_576.0;
-                    let info = if driver { 
-                        format!("Driver · {:.1} MB", size_mb)
-                    } else {
-                        format!("{:.1} MB", size_mb)
-                    };
-                    ui.label(RichText::new(info).size(info_size).color(MUTED));
-                }));
-            });
-            ui.add_space(4.0 * zoom);
-            let percent = item.status.strip_prefix("Downloading ")
-                .and_then(|p| p.trim_end_matches('%').parse::<f32>().ok());
-            if let Some(p) = percent {
-                ui.add(egui::ProgressBar::new(p / 100.0).desired_width(ui.available_width()).desired_height(4.0 * zoom).fill(ACCENT));
-            } else if !item.status.is_empty() {
-                let color = match item.status.as_str() {
-                    "Installed" | "Nothing to update" => GREEN,
-                    "Installing" | "Opened" => ACCENT,
-                    "Restart needed" => AMBER,
-                    _ => RED,
-                };
-                ui.add(egui::Label::new(RichText::new(&item.status).size(11.0 * zoom).color(color)).truncate())
-                    .on_hover_text(&item.status);
-            } else if !item.reason.is_empty() {
-                egui::Frame::none().fill(ACCENT.gamma_multiply(0.18)).rounding(6.0 * zoom)
-                    .inner_margin(egui::vec2(6.0 * zoom, 2.0 * zoom)).show(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(&item.reason).size(10.0 * zoom).color(ACCENT)).truncate());
-                    });
+fn segmented(ui: &mut egui::Ui, current: &mut Source, enabled: bool) {
+    egui::Frame::none().fill(BG).rounding(12.0).inner_margin(4.0).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let width = ((ui.available_width() - 8.0) / 3.0).max(110.0);
+            for (src, label) in [(Source::Default, "Default (GitHub)"), (Source::GitHub, "Custom GitHub"), (Source::Drive, "Google Drive")] {
+                let (rect, resp) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
+                let on = *current == src;
+                let p = ui.painter();
+                if on { p.rect_filled(rect, 9.0, RAISED); } else if resp.hovered() && enabled { p.rect_filled(rect, 9.0, SURFACE); }
+                p.text(rect.center(), Align2::CENTER_CENTER, label, FontId::proportional(13.5), if on { INK } else { MUTED });
+                if enabled && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { *current = src; }
             }
         });
+    });
+}
 
-    // Smaller selection mark (scaled with zoom)
-    let rect = frame.response.rect;
-    let mark_size = 9.0 * zoom;
-    let (c, p) = (rect.right_top() + egui::vec2(-20.0 * zoom, 20.0 * zoom), ui.painter());
-    if on {
-        p.circle_filled(c, mark_size, ACCENT);
-        let dark = egui::Stroke::new(1.8_f32 * zoom, DARK);
-        p.line_segment([c + egui::vec2(-4.0 * zoom, 0.0), c + egui::vec2(-1.2 * zoom, 3.2 * zoom)], dark);
-        p.line_segment([c + egui::vec2(-1.2 * zoom, 3.2 * zoom), c + egui::vec2(4.5 * zoom, -2.8 * zoom)], dark);
-    } else {
-        p.circle_stroke(c, mark_size, egui::Stroke::new(1.3_f32 * zoom, MUTED));
-    }
-
-    let click = frame.response.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-    if click.hovered() && !on {
-        ui.painter().rect_stroke(rect, 12.0_f32 * zoom, egui::Stroke::new(1.5_f32, ACCENT.gamma_multiply(0.5)));
-    }
-    if !busy && click.clicked() {
+fn row(ui: &mut egui::Ui, item: &mut Item, busy: bool) -> bool {
+    // Background is painted after the content is laid out, so it can react to hover
+    let bg = ui.painter().add(egui::Shape::Noop);
+    let inner = egui::Frame::none().inner_margin(egui::Margin::symmetric(14.0, 12.0)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let (name, ext) = item.name.rsplit_once('.').unwrap_or((&item.name, ""));
+            let driver = ext.eq_ignore_ascii_case("zip") || item.category.eq_ignore_ascii_case("drivers");
+            let (icon_rect, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
+            
+            // Draw icon with rounded corners
+            let tint = if driver { Color32::from_rgb(22, 150, 136) } else { Color32::from_rgb(124, 92, 232) };
+            ui.painter().rect_filled(icon_rect, 10.0, tint.gamma_multiply(0.22)); // Rounded corners: 10.0
+            let letter: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
+            ui.painter().text(icon_rect.center(), Align2::CENTER_CENTER, letter, FontId::proportional(19.0), tint.linear_multiply(1.6));
+            
+            ui.add_space(6.0);
+            ui.allocate_ui(vec2((ui.available_width() - 210.0).max(100.0), 40.0), |ui| ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.add(egui::Label::new(RichText::new(name).size(15.5).color(INK)).truncate());
+                let kind = if driver { "Driver" } else { "App" };
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{kind}  ·  {}  ·  {:.1} MB", ext.to_uppercase(), item.size as f64 / 1_048_576.0))
+                        .size(12.0).color(MUTED));
+                    if !item.reason.is_empty() {
+                        egui::Frame::none().fill(ACCENT.gamma_multiply(0.2)).rounding(8.0)
+                            .inner_margin(vec2(7.0, 1.0)).show(ui, |ui| {
+                                ui.add(egui::Label::new(RichText::new(&item.reason).size(11.0)
+                                    .color(Color32::from_rgb(176, 194, 255))).truncate());
+                            });
+                    }
+                });
+            }));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (mark, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+                let (c, p) = (mark.center(), ui.painter());
+                if item.on {
+                    p.circle_filled(c, 11.0, ACCENT);
+                    let white = Stroke::new(2.0_f32, Color32::WHITE);
+                    p.line_segment([c + vec2(-5.0, 0.0), c + vec2(-1.5, 4.0)], white);
+                    p.line_segment([c + vec2(-1.5, 4.0), c + vec2(5.5, -3.5)], white);
+                } else {
+                    p.circle_filled(c, 11.0, RAISED);
+                }
+                ui.add_space(10.0);
+                let percent = item.status.strip_prefix("Downloading ")
+                    .and_then(|p| p.trim_end_matches('%').parse::<f32>().ok());
+                if let Some(p) = percent {
+                    ui.add(egui::ProgressBar::new(p / 100.0).desired_width(140.0).desired_height(8.0).fill(ACCENT).rounding(4.0));
+                    ui.label(RichText::new(format!("{p:.0}%")).size(12.0).color(SOFT));
+                } else if !item.status.is_empty() {
+                    let color = match item.status.as_str() {
+                        "Installed" | "Nothing to update" => GOOD,
+                        "Installing" | "Opened" => ACCENT,
+                        "Restart needed" => WARN,
+                        _ => BAD,
+                    };
+                    egui::Frame::none().fill(color.gamma_multiply(0.14)).rounding(10.0).inner_margin(vec2(8.0, 2.0)).show(ui, |ui| {
+                        ui.add(egui::Label::new(RichText::new(&item.status).size(12.0).color(color)).truncate())
+                            .on_hover_text(&item.status);
+                    });
+                }
+            });
+        });
+    }).response;
+    let resp = ui.interact(inner.rect, ui.id().with(("card", &item.id)), Sense::click());
+    let hovered = resp.hovered() && !busy;
+    let fill = match (item.on, hovered) {
+        (true, true) => PICKED_HOVER,
+        (true, false) => PICKED,
+        (false, true) => RAISED,
+        (false, false) => SURFACE,
+    };
+    ui.painter().set(bg, egui::epaint::RectShape::filled(inner.rect, 14.0, fill));
+    if !busy && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
         item.on = !item.on;
         return true;
     }
     false
 }
 
-// ---------- main window ----------
+// ---------- pages ----------
+
+impl App {
+    fn settings_page(&mut self, ui: &mut egui::Ui, s: &State, load: &mut bool) {
+        let busy = s.busy;
+        egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+            ui.set_max_width((ui.available_width() - 12.0).min(720.0));
+            ui.label(head("Settings", 30.0).color(INK));
+            ui.label(RichText::new("Choose where your installers come from.").size(14.0).color(MUTED));
+            ui.add_space(18.0);
+            if !s.message.is_empty() { banner(ui, &s.message, s.failed, busy); }
+
+            ui.add_enabled_ui(!busy, |ui| {
+                card(ui, |ui| {
+                    ui.label(head("Source", 19.0).color(INK));
+                    ui.add_space(10.0);
+                    segmented(ui, &mut self.settings.source, !busy);
+                    ui.add_space(16.0);
+                    match self.settings.source {
+                        Source::Default => {
+                            let repo = github::parse(github::DEFAULT_REPO)
+                                .map(|r| format!("github.com/{}/{}", r.owner, r.name));
+                            match repo {
+                                Some(r) => {
+                                    ui.label(RichText::new("Installers come from the built-in repository").size(13.5).color(SOFT));
+                                    ui.label(RichText::new(r).size(15.0).color(INK).strong());
+                                }
+                                None => {
+                                    ui.label(RichText::new("No built-in repository has been set in this build.").size(13.5).color(WARN));
+                                    ui.label(RichText::new("Set DEFAULT_REPO in src/github.rs, or choose Custom GitHub.").size(13.0).color(MUTED));
+                                }
+                            }
+                            ui.add_space(12.0);
+                            field(ui, "Access token (optional)", &mut self.settings.token, "Only needed if the repository is private", true);
+                            ui.label(RichText::new("Switch to Custom GitHub to use a different repository.").size(12.5).color(MUTED));
+                        }
+                        Source::GitHub => {
+                            field(ui, "Repository", &mut self.settings.repo, "owner/name or https://github.com/owner/name", false);
+                            field(ui, "Access token (optional)", &mut self.settings.token, "Only needed for private repositories", true);
+                            ui.label(RichText::new("Top-level folders become categories. Assets of the latest release show under Releases.")
+                                .size(12.5).color(MUTED));
+                        }
+                        Source::Drive => {
+                            field(ui, "Folder link", &mut self.settings.link, "https://drive.google.com/drive/folders/...", false);
+                            field(ui, "Google API key", &mut self.settings.key, "", true);
+                        }
+                    }
+                });
+                ui.add_space(14.0);
+                card(ui, |ui| {
+                    ui.label(head("Smart Pick", 19.0).color(INK));
+                    ui.label(RichText::new("Optional. Lets AI pre-select what fits this PC.").size(13.0).color(MUTED));
+                    ui.add_space(10.0);
+                    
+                    ui.label(RichText::new("AI Provider").size(13.0).color(SOFT));
+                    ui.horizontal(|ui| {
+                        for provider in ai::AIProvider::all() {
+                            if ui.selectable_label(self.settings.ai_provider == provider, provider.name()).clicked() {
+                                self.settings.ai_provider = provider;
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+                    
+                    field(ui, "API Key", &mut self.settings.llm, "Enter your AI API key", true);
+                    ui.label(RichText::new("Smart Pick sends only your hardware profile, your goal and the item names and folders.")
+                        .size(12.5).color(MUTED));
+                });
+                ui.add_space(14.0);
+                card(ui, |ui| {
+                    ui.label(head("Installation Options", 19.0).color(INK));
+                    ui.add_space(10.0);
+                    
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.settings.restore_point, "");
+                        ui.label(RichText::new("Create restore point before installation").size(13.5).color(INK));
+                    });
+                    ui.label(RichText::new("Windows may limit restore points to once per 24 hours. Requires administrator rights.")
+                        .size(12.0).color(MUTED));
+                    ui.add_space(10.0);
+                    
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.settings.auto_load, "");
+                        ui.label(RichText::new("Auto-load installers on startup").size(13.5).color(INK));
+                    });
+                    ui.label(RichText::new("When enabled, the app will automatically connect and load installers when it starts.")
+                        .size(12.0).color(MUTED));
+                });
+                ui.add_space(18.0);
+                ui.horizontal(|ui| {
+                    let ready = self.settings.ready();
+                    let text = if s.items.is_empty() { "Connect" } else { "Save and reload" };
+                    if ui.add_enabled(ready, primary(text, ACCENT).min_size(vec2(170.0, 42.0)))
+                        .on_disabled_hover_text("Fill in the fields above first").clicked() { *load = true; }
+                    if !s.items.is_empty() {
+                        ui.add_space(6.0);
+                        if ui.add(egui::Button::new(RichText::new("← Back to library").size(14.0)).rounding(12.0)
+                            .min_size(vec2(0.0, 42.0))).clicked() { self.page = Page::Library; }
+                    }
+                });
+            });
+        });
+    }
+}
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -755,249 +662,216 @@ impl eframe::App for App {
         let now = ctx.input(|i| i.time);
         let since = *self.splash_from.get_or_insert(now);
         let loading = state.lock().unwrap().loading;
-        
-        // Show splash, or fade transition
         if loading || now - since < SPLASH_SECONDS {
-            let title = if loading { format!("Connecting to {}", self.cfg.short()) } else { "Getting ready".to_string() };
+            let (kind, _) = self.active.label();
+            let title = if loading { format!("Connecting to {kind}") } else { "Getting ready".into() };
             egui::CentralPanel::default().frame(egui::Frame::none().fill(BG)).show(ctx, |ui| splash(ui, &title));
-            self.fade_progress = 0.0;
             return;
         }
-        
-        // Smooth fade transition (0.5 second fade)
-        const FADE_DURATION: f64 = 0.5;
-        let fade_elapsed = now - since - SPLASH_SECONDS;
-        if fade_elapsed < FADE_DURATION {
-            self.fade_progress = (fade_elapsed / FADE_DURATION) as f32;
-            ctx.request_repaint(); // Keep animating during fade
-        } else {
-            self.fade_progress = 1.0;
-        }
-        
-        // Apply fade to all UI elements
-        let fade_alpha = self.fade_progress;
-        
         {
             let mut guard = state.lock().unwrap();
             let s = &mut *guard;
             let busy = s.busy;
-            let settings = self.page == Page::Settings;
-            let empty = s.items.is_empty();
-            let count = s.items.iter().filter(|i| i.on).count();
-            let mb = s.items.iter().filter(|i| i.on).map(|i| i.size).sum::<u64>() / 1_048_576;
+            
+            // Debug: Print state
+            eprintln!("DEBUG: items.len() = {}, loading = {}, failed = {}, message = '{}'", 
+                     s.items.len(), s.loading, s.failed, s.message);
+            
+            let on_settings = self.page == Page::Settings || s.items.is_empty();
 
-            // ----- menu -----
-            egui::SidePanel::left("side").exact_width(220.0).resizable(false)
-                .frame(egui::Frame::none().fill(SIDE.gamma_multiply(fade_alpha)).inner_margin(egui::vec2(14.0, 18.0)))
+            egui::SidePanel::left("side").exact_width(232.0).resizable(false).show_separator_line(false)
+                .frame(egui::Frame::none().fill(SIDE).inner_margin(Margin::symmetric(14.0, 18.0)))
                 .show(ctx, |ui| {
+                    ui.add_space(2.0);
                     brand(ui);
                     ui.add_space(26.0);
-                    let name = if self.cfg.source == Source::Drive { "Drive" } else { "GitHub" };
-                    if nav(ui, 0, name, Some(s.items.len()), !settings) { self.page = Page::Library; }
-                    ui.add_space(6.0);
-                    if nav(ui, 1, "Settings", None, settings) { self.page = Page::Settings; }
+                    
+                    // Always show LIBRARY section
+                    section(ui, "LIBRARY");
+                    
+                    if !s.items.is_empty() {
+                        // Show actual categories with counts
+                        let mut tabs = vec![String::new()];
+                        for i in &s.items { if !tabs.contains(&i.category) { tabs.push(i.category.clone()); } }
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        for tab in tabs {
+                            let count = s.items.iter().filter(|i| tab.is_empty() || i.category == tab).count();
+                            let name = if tab.is_empty() { "Everything" } else { tab.as_str() };
+                            if nav_row(ui, name, Some(count), !on_settings && self.tab == tab) {
+                                self.tab = tab.clone();
+                                self.page = Page::Library;
+                            }
+                        }
+                    } else {
+                        // Show placeholder/loading state
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.add_enabled(false, egui::Button::new(
+                            RichText::new(if s.loading { "Loading..." } else { "No items" }).color(MUTED)
+                        ).fill(SIDE).rounding(10.0).min_size(vec2(ui.available_width(), 38.0)));
+                    }
+                    
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                        ui.horizontal(|ui| {
-                            let (dot, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                            ui.painter().circle_filled(dot.center(), 4.0, if empty { MUTED } else { GREEN });
-                            ui.add(egui::Label::new(RichText::new(self.cfg.label()).size(12.0).color(MUTED)).truncate());
+                        if nav_row(ui, "Settings", None, on_settings) {
+                            self.settings = self.active.clone();
+                            self.page = Page::Settings;
+                        }
+                        ui.add_space(8.0);
+                        let (kind, detail) = self.active.label();
+                        let dot = if s.failed && s.items.is_empty() { BAD } else if s.items.is_empty() { MUTED } else { GOOD };
+                        ui.allocate_ui_with_layout(vec2(ui.available_width(), 58.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                            egui::Frame::none().fill(SURFACE).rounding(12.0).inner_margin(12.0).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.horizontal(|ui| {
+                                    let (r, _) = ui.allocate_exact_size(vec2(10.0, 16.0), Sense::hover());
+                                    ui.painter().circle_filled(r.center(), 4.0, dot);
+                                    ui.label(RichText::new(kind).size(13.5).color(INK).strong());
+                                });
+                                ui.add(egui::Label::new(RichText::new(detail).size(12.0).color(MUTED)).truncate());
+                            });
                         });
                     });
                 });
 
-            // ----- install bar -----
-            if !settings && !empty {
-                egui::TopBottomPanel::bottom("bottom")
-                    .frame(egui::Frame::none().fill(SIDE.gamma_multiply(fade_alpha)).inner_margin(egui::vec2(24.0, 14.0)))
-                    .show(ctx, |ui| ui.horizontal(|ui| {
-                        if busy && s.total > 0 {
-                            let text = format!("{} of {} finished", s.done, s.total);
-                            ui.add(egui::ProgressBar::new(s.done as f32 / s.total as f32).desired_width(260.0).fill(ACCENT).text(text));
-                        } else {
-                            ui.label(head(&format!("{count} selected"), 18.0).color(INK));
-                            ui.label(RichText::new(format!("{mb} MB")).size(13.0).color(MUTED));
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let text = if self.confirm { "Click again to confirm" } else { "Install selected" };
-                            if ui.add_enabled(!busy && count > 0, primary(text, 190.0, 40.0)).clicked() {
-                                start = self.confirm;
-                                self.confirm = !self.confirm;
-                            }
-                        });
-                    }));
-            }
-
-            // ----- page -----
-            egui::CentralPanel::default()
-                .frame(egui::Frame::none().fill(BG.gamma_multiply(fade_alpha.max(0.3))).inner_margin(egui::vec2(28.0, 22.0)))
-                .show(ctx, |ui| {
-                    let title = if settings { "Settings".to_string() } else { format!("{} Installs", self.cfg.short()) };
-                    ui.horizontal(|ui| {
-                        ui.label(head(&title, 28.0).color(INK));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if !settings && ui.add_enabled(!busy, ghost("Reload")).clicked() { load = true; }
-                        });
-                    });
-                    let sub = if settings { "Choose where your installers come from.".to_string() } else { self.cfg.detail() };
-                    note(ui, &sub);
-                    ui.add_space(12.0);
-                    if !s.message.is_empty() && !(empty && s.message.starts_with("No installers")) { banner(ui, &s.message); }
-
-                    // ----- settings page -----
-                    if settings {
-                        egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-                            ui.set_max_width(560.0);
-                            ui.add_enabled_ui(!busy, |ui| {
-                                note(ui, "Source");
-                                ui.add_space(4.0);
-                                ui.horizontal(|ui| {
-                                    for (src, text) in [(Source::GitHub, "GitHub (default)"), (Source::Drive, "Google Drive")] {
-                                        if ui.add(pill(text, self.cfg.source == src)).clicked() { self.cfg.source = src; }
-                                    }
-                                });
-                                ui.add_space(14.0);
-
-                                match self.cfg.source {
-                                    Source::GitHub => {
-                                        field(ui, "Repository", &mut self.cfg.repo, false, "owner/name");
-                                        field(ui, "Folder in the repo (empty = whole repo)", &mut self.cfg.folder, false, "installers");
-                                        field(ui, "Branch (empty = default branch)", &mut self.cfg.branch, false, "main");
-                                        ui.checkbox(&mut self.cfg.releases, "Also read installers attached to Releases");
-                                        ui.add_space(8.0);
-                                        field(ui, "Access token (only for private repos)", &mut self.cfg.token, true, "github_pat_...");
-                                        note(ui, "Use a fine-grained token with read-only Contents access to this repo.");
-                                        note(ui, "It is saved in AllInOne.txt next to the app, in plain text.");
-                                        ui.add_space(8.0);
-                                        if ui.add(ghost("Reset to default repo")).clicked() { self.cfg.reset_github(); }
-                                    }
-                                    Source::Drive => {
-                                        field(ui, "Folder link", &mut self.cfg.link, false, "https://drive.google.com/drive/folders/...");
-                                        field(ui, "Google API key", &mut self.cfg.key, true, "");
-                                    }
-                                }
-
-                                ui.add_space(16.0);
-                                ui.separator();
-                                ui.add_space(10.0);
-                                field(ui, "LLM API key (optional, for Smart Pick)", &mut self.cfg.llm, true, "");
-                                note(ui, "Smart Pick sends only your hardware profile, your goal and the item names and folders.");
-                                ui.add_space(16.0);
-                                if ui.add_enabled(self.cfg.ready(), primary("Save and load", 170.0, 40.0)).clicked() { load = true; }
-                            });
-                        });
-                        return;
-                    }
-
-                    // ----- nothing found yet -----
-                    if empty {
-                        egui::Frame::none().fill(CARD).stroke(egui::Stroke::new(1.0_f32, LINE)).rounding(16.0)
-                            .inner_margin(22.0).show(ui, |ui| {
-                                ui.set_max_width(520.0);
-                                ui.label(head("Nothing to show yet", 22.0).color(INK));
-                                ui.add_space(4.0);
-                                note(ui, &format!("No installers were found in {}.", self.cfg.detail()));
-                                note(ui, "Add .exe, .msi, .msix or .zip files there, or attach them to a Release, then reload.");
-                                ui.add_space(14.0);
-                                ui.horizontal(|ui| {
-                                    if ui.add_enabled(!busy, primary("Reload", 110.0, 36.0)).clicked() { load = true; }
-                                    if self.cfg.source == Source::GitHub && ui.add(ghost("Open repo on GitHub")).clicked() {
-                                        ui.ctx().open_url(egui::OpenUrl::new_tab(self.cfg.repo_url()));
-                                    }
-                                    if ui.add(ghost("Settings")).clicked() { self.page = Page::Settings; }
-                                });
-                            });
-                        return;
-                    }
-
-                    // ----- installer list -----
-                    ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search apps and drivers")
-                        .margin(egui::vec2(14.0, 10.0)).desired_width(f32::INFINITY));
-                    ui.add_space(10.0);
-
-                    let mut tabs = vec![String::new()];
-                    for i in &s.items { if !tabs.contains(&i.category) { tabs.push(i.category.clone()); } }
-                    if tabs.len() > 2 {
-                        ui.horizontal_wrapped(|ui| {
-                            for tab in tabs {
-                                let n = s.items.iter().filter(|i| tab.is_empty() || i.category == tab).count();
-                                let name = if tab.is_empty() { "Everything" } else { tab.as_str() };
-                                if ui.add(pill(&format!("{name}  {n}"), self.tab == tab)).clicked() { self.tab = tab.clone(); }
-                            }
-                        });
-                        ui.add_space(10.0);
-                    }
-
-                    let can_pick = !busy && s.hw.is_some() && !self.cfg.llm.trim().is_empty();
-                    let why = if self.cfg.llm.trim().is_empty() { "Add an LLM API key in Settings" }
-                        else if s.hw.is_none() { "Still detecting your hardware" } else { "Please wait" };
-                    egui::Frame::none().fill(CARD).stroke(egui::Stroke::new(1.0_f32, LINE)).rounding(14.0)
-                        .inner_margin(10.0).show(ui, |ui| {
+            if !on_settings {
+                let count = s.items.iter().filter(|i| i.on).count();
+                let mb = s.items.iter().filter(|i| i.on).map(|i| i.size).sum::<u64>() / 1_048_576;
+                egui::TopBottomPanel::bottom("bar").show_separator_line(false)
+                    .frame(egui::Frame::none().fill(BG).inner_margin(Margin { left: 28.0, right: 28.0, top: 6.0, bottom: 18.0 }))
+                    .show(ctx, |ui| {
+                        egui::Frame::none().fill(SURFACE).rounding(16.0).inner_margin(Margin::symmetric(18.0, 12.0)).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
-                                ui.add(egui::TextEdit::singleline(&mut self.goal).hint_text("Smart Pick goal, e.g. Gaming + Discord")
-                                    .char_limit(80).margin(egui::vec2(12.0, 9.0))
-                                    .desired_width((ui.available_width() - 210.0).max(120.0)));
-                                if ui.add_enabled(can_pick, primary("Smart Pick for This PC", 190.0, 36.0))
-                                    .on_disabled_hover_text(why).clicked() { smart = true; }
+                                if busy && s.total > 0 {
+                                    let text = format!("{} of {} finished", s.done, s.total);
+                                    ui.add(egui::ProgressBar::new(s.done as f32 / s.total as f32).desired_width(280.0)
+                                        .fill(ACCENT).rounding(8.0).text(text));
+                                } else {
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 0.0;
+                                        ui.label(head(&format!("{count} selected"), 18.0).color(INK));
+                                        ui.label(RichText::new(format!("{mb} MB to download")).size(12.5).color(MUTED));
+                                    });
+                                }
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if busy && s.total > 0 {
+                                        if ui.add(egui::Button::new(RichText::new("Cancel").color(Color32::WHITE))
+                                            .fill(DANGER).rounding(12.0).min_size(vec2(120.0, 42.0))).clicked() {
+                                            *s.cancel_install.lock().unwrap() = true;
+                                        }
+                                    } else {
+                                        let (text, fill) = if self.confirm { ("Click again to confirm", DANGER) } else { ("Install selected", ACCENT) };
+                                        if ui.add_enabled(!busy && count > 0, primary(text, fill).min_size(vec2(200.0, 42.0))).clicked() {
+                                            start = self.confirm;
+                                            self.confirm = !self.confirm;
+                                        }
+                                        if self.confirm && ui.add(egui::Button::new("Cancel").rounding(12.0).min_size(vec2(0.0, 42.0))).clicked() {
+                                            self.confirm = false;
+                                        }
+                                    }
+                                });
                             });
                         });
+                    });
+            }
+
+            egui::CentralPanel::default()
+                .frame(egui::Frame::none().fill(BG).inner_margin(Margin { left: 28.0, right: 28.0, top: 24.0, bottom: 8.0 }))
+                .show(ctx, |ui| {
+                    if on_settings { self.settings_page(ui, s, &mut load); return; }
 
                     let tab = self.tab.clone();
-                    let needle = self.search.to_lowercase();
-                    let shown: Vec<usize> = s.items.iter().enumerate()
-                        .filter(|(_, i)| (tab.is_empty() || i.category == tab) && i.name.to_lowercase().contains(&needle))
-                        .map(|(n, _)| n).collect();
+                    ui.label(head(if tab.is_empty() { "Everything" } else { tab.as_str() }, 30.0).color(INK));
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                        match &s.hw {
+                            Some(h) => for part in h.summary().split(" • ") { chip(ui, part, SOFT); },
+                            None => chip(ui, "Looking at your hardware...", MUTED),
+                        }
+                    });
+                    ui.add_space(16.0);
+                    
+                    // Show message/error if any
+                    if !s.message.is_empty() { 
+                        banner(ui, &s.message, s.failed, busy); 
+                    }
+                    
+                    // If no items and not loading, show helpful message
+                    if s.items.is_empty() && !s.loading && !busy {
+                        ui.add_space(40.0);
+                        egui::Frame::none().fill(SURFACE).rounding(14.0).inner_margin(20.0).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.vertical_centered(|ui| {
+                                ui.add_space(20.0);
+                                ui.label(head("No installers loaded", 24.0).color(INK));
+                                ui.add_space(10.0);
+                                ui.label(RichText::new("Go to Settings to connect to your installer repository").size(14.0).color(MUTED));
+                                ui.add_space(20.0);
+                                if ui.add(primary("Open Settings", ACCENT).min_size(vec2(180.0, 42.0))).clicked() {
+                                    self.page = Page::Settings;
+                                    self.settings = self.active.clone();
+                                }
+                                ui.add_space(20.0);
+                            });
+                        });
+                        return;
+                    }
 
-                    ui.add_space(12.0);
+                    // Search + bulk select
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("{} items", shown.len())).size(13.0).color(MUTED));
+                        let room = (ui.available_width() - 230.0).max(160.0);
+                        ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search apps and drivers")
+                            .margin(vec2(14.0, 11.0)).desired_width(room));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            // Zoom controls
-                            ui.label(RichText::new(format!("{}%", (self.zoom_level * 100.0) as i32)).size(11.0).color(MUTED));
-                            if ui.add_enabled(self.zoom_level < 2.0, egui::Button::new("🔍+").min_size(egui::vec2(32.0, 24.0)))
-                                .on_hover_text("Zoom in").clicked() {
-                                self.zoom_level = (self.zoom_level + 0.25).min(2.0);
-                            }
-                            if ui.add_enabled(self.zoom_level > 0.5, egui::Button::new("🔍-").min_size(egui::vec2(32.0, 24.0)))
-                                .on_hover_text("Zoom out").clicked() {
-                                self.zoom_level = (self.zoom_level - 0.25).max(0.5);
-                            }
-                            if ui.add(egui::Button::new("100%").min_size(egui::vec2(42.0, 24.0)))
-                                .on_hover_text("Reset zoom").clicked() {
-                                self.zoom_level = 1.0;
-                            }
-                            ui.separator();
+                            let needle = self.search.to_lowercase();
                             for (text, on) in [("Select none", false), ("Select all", true)] {
-                                if ui.add_enabled(!busy, ghost(text)).clicked() {
-                                    for &n in &shown { s.items[n].on = on; }
+                                if ui.add_enabled(!busy, egui::Button::new(text).rounding(10.0).min_size(vec2(0.0, 38.0))).clicked() {
+                                    s.items.iter_mut()
+                                        .filter(|i| (tab.is_empty() || i.category == tab) && i.name.to_lowercase().contains(&needle))
+                                        .for_each(|i| i.on = on);
                                     self.confirm = false;
                                 }
                             }
                         });
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(10.0);
 
-                    if shown.is_empty() {
-                        ui.add_space(20.0);
-                        note(ui, "Nothing matches your search.");
-                        return;
-                    }
-                    egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-                        let avail = ui.available_width() - 8.0;
-                        let min_card_scaled = MIN_CARD * self.zoom_level;
-                        let cols = (((avail + GAP) / (min_card_scaled + GAP)).floor() as usize).clamp(1, 8);
-                        let w = (avail - GAP * (cols - 1) as f32) / cols as f32;
-                        ui.spacing_mut().item_spacing.y = GAP * self.zoom_level;
-                        let mut toggled = false;
-                        for chunk in shown.chunks(cols) {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = GAP * self.zoom_level;
-                                for &n in chunk {
-                                    if card(ui, &mut s.items[n], w, busy, self.zoom_level) { toggled = true; }
-                                }
+                    // Smart Pick
+                    let has_key = !self.active.llm.trim().is_empty();
+                    let can_pick = !busy && s.hw.is_some() && has_key;
+                    let why = if !has_key { "Add an Anthropic API key in Settings" }
+                        else if s.hw.is_none() { "Still detecting your hardware" } else { "Please wait" };
+                    egui::Frame::none().fill(SURFACE).rounding(14.0).inner_margin(Margin::symmetric(14.0, 10.0)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.allocate_ui_with_layout(vec2(ui.available_width(), 36.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.label(RichText::new("✨ Smart Pick").size(14.0).color(INK).strong());
+                            ui.add_space(4.0);
+                            ui.add(egui::TextEdit::singleline(&mut self.goal).hint_text("What is this PC for? e.g. Gaming + Discord")
+                                .char_limit(80).margin(vec2(12.0, 8.0))
+                                .desired_width((ui.available_width() - 120.0).max(120.0)));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let button = egui::Button::new(RichText::new("Choose for me").color(Color32::WHITE))
+                                    .fill(ACCENT).rounding(10.0).min_size(vec2(0.0, 34.0));
+                                if ui.add_enabled(can_pick, button).on_disabled_hover_text(why).clicked() { smart = true; }
                             });
+                        });
+                    });
+                    ui.add_space(14.0);
+
+                    let needle = self.search.to_lowercase();
+                    let shown = |i: &Item| (tab.is_empty() || i.category == tab) && i.name.to_lowercase().contains(&needle);
+                    egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 8.0;
+                        let mut any = false;
+                        for item in s.items.iter_mut().filter(|i| shown(i)) {
+                            any = true;
+                            if row(ui, item, busy) { self.confirm = false; }
                         }
-                        if toggled { self.confirm = false; }
+                        if !any {
+                            ui.add_space(40.0);
+                            ui.vertical_centered(|ui| ui.label(RichText::new("Nothing matches your search.").size(14.0).color(MUTED)));
+                        }
                     });
                 });
         }
@@ -1009,12 +883,16 @@ impl eframe::App for App {
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1000.0, 660.0]).with_min_inner_size([760.0, 500.0]),
+        viewport: egui::ViewportBuilder::default().with_inner_size([960.0, 660.0]).with_min_inner_size([760.0, 500.0]),
         ..Default::default()
     };
     eframe::run_native("All in One", options, Box::new(|cc| {
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         let mut fonts = egui::FontDefinitions::default();
+        if let Ok(bytes) = fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
+            fonts.font_data.insert("segoe".into(), egui::FontData::from_owned(bytes));
+            fonts.families.get_mut(&FontFamily::Proportional).unwrap().insert(0, "segoe".into());
+        }
         let mut family = fonts.families[&FontFamily::Proportional].clone();
         if let Ok(bytes) = fs::read(r"C:\Windows\Fonts\bahnschrift.ttf") {
             fonts.font_data.insert("bahn".into(), egui::FontData::from_owned(bytes));
@@ -1025,20 +903,39 @@ fn main() -> eframe::Result {
         cc.egui_ctx.all_styles_mut(|st| {
             st.visuals = egui::Visuals::dark();
             st.visuals.panel_fill = BG;
-            st.visuals.extreme_bg_color = CARD;
-            st.visuals.selection.bg_fill = ACCENT.gamma_multiply(0.45);
+            st.visuals.window_fill = SURFACE;
+            st.visuals.extreme_bg_color = RAISED; // text fields
+            st.visuals.faint_bg_color = SURFACE;
+            st.visuals.selection.bg_fill = ACCENT.gamma_multiply(0.6);
+            st.visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT); // focus ring on text fields
+            st.visuals.hyperlink_color = ACCENT;
+            // No outlines anywhere: panels, cards, fields, buttons, popups
+            st.visuals.window_stroke = Stroke::NONE;
+            st.visuals.window_shadow = egui::epaint::Shadow::NONE;
+            st.visuals.popup_shadow = egui::epaint::Shadow::NONE;
+            st.visuals.window_rounding = 12.0.into();
             let w = &mut st.visuals.widgets;
-            for v in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active] {
+            for (v, fill) in [(&mut w.noninteractive, SURFACE), (&mut w.inactive, RAISED), (&mut w.hovered, HOVER),
+                              (&mut w.active, HOVER), (&mut w.open, RAISED)] {
+                v.bg_stroke = Stroke::NONE;
                 v.rounding = 10.0.into();
+                v.bg_fill = fill;
+                v.weak_bg_fill = fill;
+                v.expansion = 0.0;
             }
-            st.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, LINE);
-            st.spacing.button_padding = egui::vec2(14.0, 8.0);
-            st.spacing.item_spacing = egui::vec2(8.0, 8.0);
+            w.inactive.fg_stroke.color = SOFT;
+            w.hovered.fg_stroke.color = INK;
+            w.active.fg_stroke.color = INK;
+            st.spacing.button_padding = vec2(14.0, 8.0);
+            st.spacing.item_spacing = vec2(8.0, 8.0);
             st.spacing.icon_width = 20.0;
+            st.spacing.scroll = egui::style::ScrollStyle::floating();
         });
 
+        let settings = Settings::load();
         let mut app = App {
-            cfg: Cfg::load(),
+            settings: settings.clone(),
+            active: settings.clone(),
             goal: String::new(),
             state: Default::default(),
             confirm: false,
@@ -1046,12 +943,11 @@ fn main() -> eframe::Result {
             page: Page::Library,
             search: String::new(),
             splash_from: None,
-            fade_progress: 0.0,
-            zoom_level: 1.0,
         };
         app.detect(&cc.egui_ctx);
-        // GitHub is the default source, so a fresh install connects straight away
-        if app.cfg.ready() { app.load(&cc.egui_ctx); } else { app.page = Page::Settings; }
+        if settings.ready() && settings.auto_load { 
+            app.load(&cc.egui_ctx); 
+        }
         Ok(Box::new(app))
     }))
 }

@@ -1,0 +1,256 @@
+═══════════════════════════════════════════════════════════════════════════════
+  ALL-IN-ONE INSTALLER - QUICK SETUP
+═══════════════════════════════════════════════════════════════════════════════
+
+🎯 THREE WAYS TO GET STARTED:
+
+═══════════════════════════════════════════════════════════════════════════════
+  OPTION 1: USE DEFAULT REPOSITORY (5 minutes)
+═══════════════════════════════════════════════════════════════════════════════
+
+The app is pre-configured with: YourUsername/YourRepoName
+
+1. Build the app:
+   cargo build --release
+
+2. Run it:
+   .\target\release\allinone.exe
+
+3. Wait for auto-load (or click Settings → Connect)
+
+4. Done! If repository exists, installers will appear.
+
+═══════════════════════════════════════════════════════════════════════════════
+  OPTION 2: CREATE YOUR OWN REPOSITORY (15 minutes)
+═══════════════════════════════════════════════════════════════════════════════
+
+STEP 1: Create GitHub Repository
+   → Go to: https://github.com/new
+   → Name: PC-Installers
+   → Public or Private
+   → Create
+
+STEP 2: Organize Your Files Locally
+   PC-Installers/
+   ├── Drivers/
+   │   ├── nvidia.exe
+   │   └── amd.exe
+   ├── Apps/
+   │   ├── chrome.exe
+   │   └── discord.exe
+   └── Games/
+       └── steam.exe
+
+STEP 3: Upload to GitHub
+   git init
+   git add .
+   git commit -m "Add installers"
+   git remote add origin https://github.com/YOU/PC-Installers.git
+   git push -u origin main
+
+STEP 4A: Edit Default (Permanent)
+   → Open: src/github.rs
+   → Change line 13: pub const DEFAULT_REPO: &str = "YOU/PC-Installers";
+   → Build: cargo build --release
+   → Run: .\target\release\allinone.exe
+
+STEP 4B: Use Custom GitHub (No Rebuild)
+   → Build: cargo build --release
+   → Run: .\target\release\allinone.exe
+   → Open Settings
+   → Select: Custom GitHub
+   → Enter: YOU/PC-Installers
+   → Click: Connect
+
+═══════════════════════════════════════════════════════════════════════════════
+  OPTION 3: USE GOOGLE DRIVE (10 minutes)
+═══════════════════════════════════════════════════════════════════════════════
+
+STEP 1: Create Drive Folder
+   → Create folder: PC Installers
+   → Add subfolders: Drivers/, Apps/, etc.
+   → Upload your .exe, .msi files
+
+STEP 2: Share Folder
+   → Right-click → Share
+   → "Anyone with the link"
+   → Copy link
+
+STEP 3: Get API Key
+   → Go to: https://console.cloud.google.com/
+   → Create project
+   → Enable: Google Drive API
+   → Create: API Key
+   → Copy key
+
+STEP 4: Configure App
+   → Build: cargo build --release
+   → Run: .\target\release\allinone.exe
+   → Open Settings
+   → Select: Google Drive
+   → Paste folder link
+   → Paste API key
+   → Click: Connect
+
+═══════════════════════════════════════════════════════════════════════════════
+  WHAT YOU'LL SEE
+═══════════════════════════════════════════════════════════════════════════════
+
+After setup, the app shows:
+
+┌─────────────┬──────────────────────────────────────┐
+│  SIDEBAR    │  MAIN VIEW                           │
+│             │                                      │
+│ Everything  │  [Search box]                        │
+│    (12)     │                                      │
+│ Drivers     │  ✨ Smart Pick [Goal] [Choose]      │
+│    (3)      │                                      │
+│ Apps        │  [Installer Cards]                   │
+│    (7)      │  ┌──────────────────────────────┐  │
+│ Games       │  │ [Icon] Chrome                │  │
+│    (2)      │  │        App · EXE · 95.5 MB   │  │
+│             │  │                          [✓] │  │
+│ Settings    │  └──────────────────────────────┘  │
+└─────────────┴──────────────────────────────────────┘
+
+═══════════════════════════════════════════════════════════════════════════════
+  FILE REQUIREMENTS
+═══════════════════════════════════════════════════════════════════════════════
+
+✅ Supported:
+   • .exe files (installers)
+   • .msi files (Windows Installer)
+   • .msix files (modern Windows apps)
+   • .zip files (driver packages)
+
+❌ Ignored:
+   • .txt, .pdf, .doc, etc.
+   • Anything else
+
+📁 Structure:
+   • Folder name = Category name
+   • Root files = "General" category
+   • Max 3 folder levels deep
+
+═══════════════════════════════════════════════════════════════════════════════
+  TESTING YOUR SETUP
+═══════════════════════════════════════════════════════════════════════════════
+
+1. Build:
+   cargo build --release
+
+2. Run:
+   .\target\release\allinone.exe
+
+3. Watch for:
+   ✓ Rotating icon (loading)
+   ✓ "Connecting to..." message
+   ✓ Sidebar categories appear
+   ✓ Installer cards show up
+
+4. If nothing appears:
+   → Check Settings
+   → Verify repository/folder
+   → Check internet connection
+   → Look for error message
+
+═══════════════════════════════════════════════════════════════════════════════
+  PRIVATE REPOSITORY?
+═══════════════════════════════════════════════════════════════════════════════
+
+Need a GitHub token:
+
+1. Go to: https://github.com/settings/tokens
+2. Generate new token (classic)
+3. Select: repo (full control)
+4. Copy token
+5. In app Settings → Paste in "Access token"
+6. Connect
+
+═══════════════════════════════════════════════════════════════════════════════
+  LARGE FILES (> 100 MB)?
+═══════════════════════════════════════════════════════════════════════════════
+
+Use GitHub Releases:
+
+1. Go to your repo → Releases
+2. Create new release
+3. Upload large files as assets
+4. Publish
+5. App auto-loads from latest release (category: "Releases")
+
+Or use Google Drive (no size limit).
+
+═══════════════════════════════════════════════════════════════════════════════
+  EXAMPLE REPOSITORY
+═══════════════════════════════════════════════════════════════════════════════
+
+MyRepo/
+├── Drivers/              → Category: Drivers
+│   ├── nvidia.exe        
+│   ├── amd_chipset.exe   
+│   └── realtek.zip       
+│
+├── Browsers/             → Category: Browsers
+│   ├── chrome.exe        
+│   ├── firefox.exe       
+│   └── edge.exe          
+│
+└── Communication/        → Category: Communication
+    ├── discord.exe       
+    ├── slack.msi         
+    └── zoom.exe          
+
+Result in app:
+  Everything      (9 items)
+  Drivers         (3 items)
+  Browsers        (3 items)
+  Communication   (3 items)
+
+═══════════════════════════════════════════════════════════════════════════════
+  TROUBLESHOOTING
+═══════════════════════════════════════════════════════════════════════════════
+
+"No repository set"
+→ Set DEFAULT_REPO in code or use Custom GitHub
+
+"Could not connect"
+→ Check repository name spelling
+→ Make repo public or add token
+→ Test: curl https://api.github.com/repos/USER/REPO
+
+"No files found"
+→ Verify file extensions (.exe, .msi, .msix, .zip)
+→ Check files are committed to repo
+→ Check folders aren't too nested
+
+"Rate limit exceeded"
+→ Add GitHub token (raises limit)
+→ Or wait 1 hour
+→ Or use Google Drive
+
+═══════════════════════════════════════════════════════════════════════════════
+  CURRENT CONFIGURATION
+═══════════════════════════════════════════════════════════════════════════════
+
+Default Repository: YourUsername/YourRepoName
+(Set in: src/github.rs line 13)
+
+You can:
+  A) Use this if it exists
+  B) Change it in source code
+  C) Override with Custom GitHub in Settings
+
+═══════════════════════════════════════════════════════════════════════════════
+  NEXT STEPS
+═══════════════════════════════════════════════════════════════════════════════
+
+1. Choose option (1, 2, or 3 above)
+2. Follow the steps
+3. Build: cargo build --release
+4. Run: .\target\release\allinone.exe
+5. Enjoy!
+
+For detailed guide: See INSTALLER_SETUP_GUIDE.md
+
+═══════════════════════════════════════════════════════════════════════════════

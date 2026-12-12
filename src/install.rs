@@ -1,4 +1,4 @@
-use crate::drive::Res;
+use crate::source::Res;
 use std::{fs, io::Read, path::Path, process::Command};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -14,7 +14,10 @@ const BURN: &[&str] = &["/quiet", "/norestart"];
 const SCAN_LIMIT: usize = 16 << 20;
 
 /// Windows System Restore point; best effort, the caller decides what a failure means.
-pub fn restore_point() -> Res<()> {
+pub fn restore_point(enabled: bool) -> Res<()> {
+    if !enabled {
+        return Ok(()); // Skip if disabled
+    }
     use std::os::windows::process::CommandExt;
     use winreg::{enums::*, RegKey};
     const PATH: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore";

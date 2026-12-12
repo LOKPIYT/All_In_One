@@ -1,33 +1,3 @@
-# Build outputs
-/target
-*.exe
-*.pdb
-
-# Config files with sensitive data
-AllInOne.txt
-
-# Logs
-*.log
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# OS
-Thumbs.db
-.DS_Store
-
-# Large installers (> 100 MB) - attach to GitHub Releases instead
-installers/**/dotnet-sdk*.exe
-installers/**/OBS-Studio*.exe
-installers/**/DiscordSetup.exe
-installers/**/Aula*.exe
-installers/**/Blockbench*.exe
-
-# Allow small installer files
-!installers/**/*.exe
-!installers/**/*.msi
-!installers/**/*.zip
+target/
+preview-*.png
+allinone-rs.zip

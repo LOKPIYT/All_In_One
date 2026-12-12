@@ -2,6 +2,8 @@
 name = "allinone"
 version = "0.1.0"
 edition = "2021"
+description = "Set up a fresh Windows PC in one click: pick drivers and apps from a GitHub repo and install them silently."
+repository = "https://github.com/LOKPIYT/All_In_One"
 
 [dependencies]
 eframe = "0.29"
@@ -15,3 +17,4 @@ winreg = "0.52"
 
 [build-dependencies]
 embed-manifest = "1"
+winres = "0.1"

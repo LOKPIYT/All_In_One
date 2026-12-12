@@ -1,0 +1,300 @@
+═══════════════════════════════════════════════════════════════════════════════
+  ALL-IN-ONE INSTALLER - SETUP FLOWCHART
+═══════════════════════════════════════════════════════════════════════════════
+
+                            START
+                              │
+                              ▼
+                   ┌──────────────────────┐
+                   │ Do you have a GitHub │
+                   │ repository with      │
+                   │ installers?          │
+                   └──────────┬───────────┘
+                              │
+                    ┌─────────┴─────────┐
+                   YES                 NO
+                    │                   │
+                    │                   ▼
+                    │          ┌─────────────────┐
+                    │          │ Create GitHub   │
+                    │          │ Repository      │
+                    │          │                 │
+                    │          │ 1. github.com   │
+                    │          │ 2. New repo     │
+                    │          │ 3. Add folders  │
+                    │          │ 4. Upload files │
+                    │          └────────┬────────┘
+                    │                   │
+                    └───────────────────┘
+                              │
+                              ▼
+                   ┌──────────────────────┐
+                   │ Configure Repository │
+                   └──────────┬───────────┘
+                              │
+                    ┌─────────┴─────────┐
+                    │                   │
+              METHOD A              METHOD B
+            (Permanent)           (Runtime)
+                    │                   │
+                    ▼                   ▼
+         ┌──────────────────┐  ┌──────────────────┐
+         │ Edit Source Code │  │ Use App Settings │
+         │                  │  │                  │
+         │ src/github.rs    │  │ Build as-is      │
+         │ Line 13:         │  │ Open Settings    │
+         │ DEFAULT_REPO =   │  │ Custom GitHub    │
+         │ "user/repo"      │  │ Enter repo       │
+         └────────┬─────────┘  └────────┬─────────┘
+                  │                      │
+                  └──────────┬───────────┘
+                             │
+                             ▼
+                  ┌──────────────────────┐
+                  │ Build the App        │
+                  │                      │
+                  │ cargo build --release│
+                  └──────────┬───────────┘
+                             │
+                             ▼
+                  ┌──────────────────────┐
+                  │ Run the App          │
+                  │                      │
+                  │ target\release\      │
+                  │ allinone.exe         │
+                  └──────────┬───────────┘
+                             │
+                             ▼
+                  ┌──────────────────────┐
+                  │ See Loading Screen   │
+                  │ (Rotating Icon)      │
+                  └──────────┬───────────┘
+                             │
+                  ┌──────────┴───────────┐
+                  │                      │
+            AUTO-LOAD ON          AUTO-LOAD OFF
+                  │                      │
+                  │                      ▼
+                  │           ┌──────────────────┐
+                  │           │ Manual Connect:  │
+                  │           │ Settings→Connect │
+                  │           └────────┬─────────┘
+                  │                    │
+                  └────────────────────┘
+                             │
+                             ▼
+                  ┌──────────────────────┐
+              ┌───┤ Connection Success?  ├───┐
+              │   └──────────────────────┘   │
+             YES                             NO
+              │                               │
+              ▼                               ▼
+   ┌──────────────────┐           ┌──────────────────┐
+   │ Installers Load  │           │ Error Message    │
+   │                  │           │                  │
+   │ • Categories     │           │ Check:           │
+   │ • Item count     │           │ • Repo name      │
+   │ • File details   │           │ • Public/Token   │
+   └────────┬─────────┘           │ • Internet       │
+            │                     └──────────────────┘
+            │                              │
+            │                              │
+            │                      ┌───────┴────────┐
+            │                      │ Fix & Retry    │
+            │                      │ Settings→      │
+            │                      │ Connect        │
+            │                      └───────┬────────┘
+            │                              │
+            └──────────────────────────────┘
+                             │
+                             ▼
+                  ┌──────────────────────┐
+                  │ Library View Ready   │
+                  │                      │
+                  │ ✓ Sidebar categories │
+                  │ ✓ Installer cards    │
+                  │ ✓ Search box         │
+                  │ ✓ Smart Pick         │
+                  └──────────┬───────────┘
+                             │
+                  ┌──────────┴───────────┐
+                  │                      │
+           MANUAL SELECT          AI SMART PICK
+                  │                      │
+                  │                      ▼
+                  │           ┌──────────────────┐
+                  │           │ Setup AI?        │
+                  │           └────────┬─────────┘
+                  │                    │
+                  │          ┌─────────┴─────────┐
+                  │         YES                 NO
+                  │          │                   │
+                  │          ▼                   │
+                  │   ┌──────────────┐          │
+                  │   │ Settings→    │          │
+                  │   │ Smart Pick   │          │
+                  │   │ • Provider   │          │
+                  │   │ • API Key    │          │
+                  │   └──────┬───────┘          │
+                  │          │                   │
+                  │          ▼                   │
+                  │   ┌──────────────┐          │
+                  │   │ AI Selects   │          │
+                  │   │ • Hardware   │          │
+                  │   │ • Goal       │          │
+                  │   │ • Choose     │          │
+                  │   └──────┬───────┘          │
+                  │          │                   │
+                  │          └───────┬───────────┘
+                  │                  │
+                  └──────────────────┘
+                             │
+                             ▼
+                  ┌──────────────────────┐
+                  │ Items Selected       │
+                  │ • Checkmarks shown   │
+                  │ • Count in bottom    │
+                  │ • Size calculated    │
+                  └──────────┬───────────┘
+                             │
+                             ▼
+                  ┌──────────────────────┐
+                  │ Click "Install"      │
+                  └──────────┬───────────┘
+                             │
+                             ▼
+                  ┌──────────────────────┐
+                  │ Confirm              │
+                  │ "Click again"        │
+                  └──────────┬───────────┘
+                             │
+                             ▼
+                  ┌──────────────────────┐
+              ┌───┤ Restore Point?      ├───┐
+              │   │ (Setting)            │   │
+              │   └──────────────────────┘   │
+             OFF                             ON
+              │                               │
+              │                               ▼
+              │                    ┌──────────────────┐
+              │                    │ Create Restore   │
+              │                    │ Point            │
+              │                    └────────┬─────────┘
+              │                             │
+              └─────────────────────────────┘
+                             │
+                             ▼
+                  ┌──────────────────────┐
+                  │ Installation Starts  │
+                  │                      │
+                  │ For each item:       │
+                  │ 1. Download          │
+                  │ 2. Install           │
+                  │ 3. Update status     │
+                  │                      │
+                  │ [Cancel] available   │
+                  └──────────┬───────────┘
+                             │
+                  ┌──────────┴───────────┐
+                  │                      │
+            COMPLETES              CANCELLED
+                  │                      │
+                  ▼                      ▼
+       ┌──────────────────┐   ┌──────────────────┐
+       │ Success Message  │   │ Cancelled Message│
+       │ "All done!"      │   │ "Stopped by user"│
+       └────────┬─────────┘   └────────┬─────────┘
+                │                      │
+                └──────────┬───────────┘
+                           │
+                           ▼
+                ┌──────────────────────┐
+            ┌───┤ Restart Needed?      ├───┐
+            │   │ (Any items)          │   │
+            │   └──────────────────────┘   │
+           YES                             NO
+            │                               │
+            ▼                               ▼
+ ┌──────────────────┐          ┌──────────────────┐
+ │ Restart Windows  │          │ Ready to Use     │
+ │                  │          │                  │
+ │ Restart now or   │          │ All software     │
+ │ after more       │          │ installed!       │
+ │ installs         │          │                  │
+ └──────────────────┘          └──────────────────┘
+            │                               │
+            └───────────────┬───────────────┘
+                            │
+                            ▼
+                      ┌──────────┐
+                      │   DONE   │
+                      └──────────┘
+
+═══════════════════════════════════════════════════════════════════════════════
+  KEY DECISION POINTS
+═══════════════════════════════════════════════════════════════════════════════
+
+1. REPOSITORY SETUP
+   • Have repo? → Configure app
+   • No repo? → Create first
+
+2. CONFIGURATION METHOD
+   • Permanent → Edit source code
+   • Runtime → Use app settings
+
+3. CONNECTION
+   • Auto-load ON → Automatic
+   • Auto-load OFF → Manual
+
+4. SELECTION METHOD
+   • Manual → Click items
+   • AI → Smart Pick
+
+5. INSTALLATION
+   • Restore point → Setting
+   • Cancel → Available anytime
+
+═══════════════════════════════════════════════════════════════════════════════
+  ALTERNATIVE PATHS
+═══════════════════════════════════════════════════════════════════════════════
+
+GOOGLE DRIVE PATH:
+START → Create Drive Folder → Get API Key → Settings→Google Drive →
+Enter Link & Key → Connect → Continue normal flow
+
+PRIVATE REPO PATH:
+Normal flow + at "Configure Repository" step:
+→ Create GitHub Token → Add to Settings → Continue
+
+LARGE FILES PATH:
+Normal flow + at "Create Repository" step:
+→ Create GitHub Release → Upload to Release Assets →
+Files appear in "Releases" category
+
+═══════════════════════════════════════════════════════════════════════════════
+  TROUBLESHOOTING PATHS
+═══════════════════════════════════════════════════════════════════════════════
+
+CONNECTION FAILS
+│
+├─→ Check repo name → Fix → Retry
+├─→ Check internet → Fix → Retry
+├─→ Add token (if private) → Retry
+└─→ Switch to Google Drive → Continue
+
+NO FILES SHOW
+│
+├─→ Check file types (.exe, .msi, .msix, .zip) → Fix → Reload
+├─→ Check folders uploaded → Fix → Reload
+└─→ Check repo contents on GitHub → Fix → Reload
+
+INSTALL FAILS
+│
+├─→ Check admin rights → Run as admin → Retry
+├─→ Check disk space → Free space → Retry
+├─→ Disable antivirus → Retry
+└─→ Check error message → Fix specific issue → Retry
+
+═══════════════════════════════════════════════════════════════════════════════
+  END OF FLOWCHART
+═══════════════════════════════════════════════════════════════════════════════
