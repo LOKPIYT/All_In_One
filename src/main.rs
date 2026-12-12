@@ -47,6 +47,7 @@ struct App {
     search: String, 
     splash_from: Option<f64>,
     fade_progress: f32, // 0.0 = splash, 1.0 = main UI
+    zoom_level: f32, // 1.0 = normal, 0.5 = tiny, 2.0 = large
 }
 
 fn head(text: &str, size: f32) -> RichText {
@@ -164,33 +165,61 @@ impl App {
     }
 }
 
-// ---------- loading screen with rotating app icon ----------
+// ---------- loading screen with real rotating app icon ----------
 
-// Rotating app icon with smooth motion blur
+// Draw the real All_In_One app icon (4-block grid logo)
+fn draw_real_app_icon(p: &egui::Painter, center: egui::Pos2, size: f32, angle: f32, lift: f32) {
+    let (sin, cos) = angle.sin_cos();
+    let half = size * 0.5;
+    
+    // Main background rounded square
+    let main_rect = egui::Rect::from_center_size(
+        center - egui::vec2(0.0, lift),
+        egui::vec2(size, size)
+    );
+    p.rect_filled(main_rect, size * 0.22, ACCENT);
+    
+    // Four blocks (actual app logo design)
+    let block_size = size * 0.28;
+    let gap = size * 0.08;
+    let positions = [
+        (-half * 0.5, -half * 0.5),  // Top-left
+        (half * 0.5, -half * 0.5),   // Top-right
+        (-half * 0.5, half * 0.5),   // Bottom-left
+        (half * 0.5, half * 0.5),    // Bottom-right
+    ];
+    
+    for (dx, dy) in positions {
+        // Apply rotation
+        let rotated_x = dx * cos - dy * sin;
+        let rotated_y = dx * sin + dy * cos;
+        
+        let pos = center + egui::vec2(rotated_x, rotated_y - lift);
+        let rect = egui::Rect::from_center_size(pos, egui::vec2(block_size, block_size));
+        p.rect_filled(rect, block_size * 0.3, DARK);
+    }
+}
+
+// Rotating real app icon with smooth motion blur
 fn rotating_icon(p: &egui::Painter, center: egui::Pos2, t: f32, size: f32) {
     use std::f32::consts::{FRAC_PI_2, PI};
     
-    // Smooth easing function for natural motion
     let smooth = |x: f32| {
         let x = x.clamp(0.0, 1.0);
         x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
     };
     
-    // Rotation cycle: spin past 90 degrees, then settle back smoothly
     let u = (t / 0.8).rem_euclid(1.0) / 0.9;
-    let past = 0.42; // overshoot amount in radians
+    let past = 0.42;
     let angle = if u < 0.6 {
         smooth(u / 0.6) * (FRAC_PI_2 + past)
     } else {
         FRAC_PI_2 + past * (1.0 - smooth((u - 0.6) / 0.4))
     };
     
-    // Slight lift during rotation for depth
     let lift = (smooth(u / 0.6) * PI).sin() * 20.0;
     
-    let (sin, cos) = angle.sin_cos();
-    
-    // Draw motion blur trail (previous frames with fading alpha)
+    // Motion blur trail
     for k in (1..=12).rev() {
         let trail_t = t - k as f32 * 0.008;
         let trail_u = (trail_t / 0.8).rem_euclid(1.0) / 0.9;
@@ -200,44 +229,43 @@ fn rotating_icon(p: &egui::Painter, center: egui::Pos2, t: f32, size: f32) {
             FRAC_PI_2 + past * (1.0 - smooth((trail_u - 0.6) / 0.4))
         };
         let trail_lift = (smooth(trail_u / 0.6) * PI).sin() * 20.0;
-        let (trail_sin, trail_cos) = trail_angle.sin_cos();
         
         let alpha = 0.12 * (1.0 - k as f32 / 13.0);
-        draw_app_icon_rotated(p, center, size, trail_cos, trail_sin, trail_lift, ACCENT.gamma_multiply(alpha));
+        // Draw faded trail with transparency
+        let faded_center = center + egui::vec2(0.0, 0.0);
+        draw_real_app_icon_alpha(p, faded_center, size, trail_angle, trail_lift, alpha);
     }
     
     // Main icon (full brightness)
-    draw_app_icon_rotated(p, center, size, cos, sin, lift, ACCENT);
+    draw_real_app_icon(p, center, size, angle, lift);
 }
 
-// Draw the 4-block app icon with rotation transform
-fn draw_app_icon_rotated(p: &egui::Painter, center: egui::Pos2, size: f32, cos: f32, sin: f32, lift: f32, color: Color32) {
+// Helper to draw icon with alpha for motion blur
+fn draw_real_app_icon_alpha(p: &egui::Painter, center: egui::Pos2, size: f32, angle: f32, lift: f32, alpha: f32) {
+    let (sin, cos) = angle.sin_cos();
     let half = size * 0.5;
-    let block_size = size * 0.35;
-    let gap = size * 0.1;
-    let corner_radius = size * 0.15;
     
-    // Create rounded square outline with four blocks
+    let main_rect = egui::Rect::from_center_size(
+        center - egui::vec2(0.0, lift),
+        egui::vec2(size, size)
+    );
+    p.rect_filled(main_rect, size * 0.22, ACCENT.gamma_multiply(alpha));
+    
+    let block_size = size * 0.28;
     let positions = [
-        (-half + block_size * 0.5, -half + block_size * 0.5),  // Top-left
-        (half - block_size * 0.5, -half + block_size * 0.5),   // Top-right
-        (-half + block_size * 0.5, half - block_size * 0.5),   // Bottom-left
-        (half - block_size * 0.5, half - block_size * 0.5),    // Bottom-right
+        (-half * 0.5, -half * 0.5),
+        (half * 0.5, -half * 0.5),
+        (-half * 0.5, half * 0.5),
+        (half * 0.5, half * 0.5),
     ];
     
-    // Draw each block with rotation
     for (dx, dy) in positions {
-        let local_x = dx;
-        let local_y = dy;
-        
-        // Apply rotation transform
-        let rotated_x = local_x * cos - local_y * sin;
-        let rotated_y = local_x * sin + local_y * cos;
+        let rotated_x = dx * cos - dy * sin;
+        let rotated_y = dx * sin + dy * cos;
         
         let pos = center + egui::vec2(rotated_x, rotated_y - lift);
-        let rect = egui::Rect::from_center_size(pos, egui::vec2(block_size - gap, block_size - gap));
-        
-        p.rect_filled(rect, corner_radius, color);
+        let rect = egui::Rect::from_center_size(pos, egui::vec2(block_size, block_size));
+        p.rect_filled(rect, block_size * 0.3, DARK.gamma_multiply(alpha));
     }
 }
 
@@ -277,13 +305,13 @@ fn splash(ui: &mut egui::Ui, title: &str) {
 // ---------- small building blocks ----------
 
 fn primary(text: &str, w: f32, h: f32) -> impl egui::Widget {
-    egui::Button::new(RichText::new(text).size(14.5).color(DARK).strong())
-        .fill(ACCENT).rounding(20.0).min_size(egui::vec2(w, h))
+    egui::Button::new(RichText::new(text).size(12.5).color(DARK).strong())
+        .fill(ACCENT).rounding(18.0).min_size(egui::vec2(w, h))
 }
 
 fn ghost(text: &str) -> impl egui::Widget {
-    egui::Button::new(RichText::new(text).size(13.0).color(INK))
-        .fill(CARD).stroke(egui::Stroke::new(1.0_f32, LINE)).rounding(20.0).min_size(egui::vec2(0.0, 32.0))
+    egui::Button::new(RichText::new(text).size(11.5).color(INK))
+        .fill(CARD).stroke(egui::Stroke::new(1.0_f32, LINE)).rounding(18.0).min_size(egui::vec2(0.0, 28.0))
 }
 
 fn pill(text: &str, active: bool) -> impl egui::Widget {
@@ -370,43 +398,113 @@ fn note(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).size(12.5).color(MUTED));
 }
 
-// ---------- item card (compact version - 3x smaller) ----------
+// Get color and emoji icon for installer based on name
+fn get_app_icon(name: &str, is_driver: bool) -> (&'static str, Color32) {
+    if is_driver {
+        return ("🔧", Color32::from_rgb(20, 140, 124));
+    }
+    
+    let lower = name.to_lowercase();
+    
+    // Browsers
+    if lower.contains("firefox") { return ("🦊", Color32::from_rgb(255, 149, 0)); }
+    if lower.contains("chrome") { return ("🌐", Color32::from_rgb(66, 133, 244)); }
+    if lower.contains("edge") { return ("🌊", Color32::from_rgb(0, 120, 215)); }
+    if lower.contains("brave") { return ("🦁", Color32::from_rgb(251, 85, 46)); }
+    
+    // Communication
+    if lower.contains("discord") { return ("💬", Color32::from_rgb(88, 101, 242)); }
+    if lower.contains("slack") { return ("💼", Color32::from_rgb(74, 21, 75)); }
+    if lower.contains("zoom") { return ("📹", Color32::from_rgb(45, 140, 255)); }
+    if lower.contains("teams") { return ("👥", Color32::from_rgb(80, 70, 229)); }
+    
+    // Development
+    if lower.contains("git") { return ("📦", Color32::from_rgb(240, 80, 50)); }
+    if lower.contains("vscode") || lower.contains("code") { return ("💻", Color32::from_rgb(0, 122, 204)); }
+    if lower.contains("python") { return ("🐍", Color32::from_rgb(55, 118, 171)); }
+    if lower.contains("node") { return ("🟢", Color32::from_rgb(104, 160, 78)); }
+    if lower.contains("dotnet") || lower.contains(".net") { return ("⚙️", Color32::from_rgb(93, 68, 185)); }
+    if lower.contains("java") { return ("☕", Color32::from_rgb(237, 90, 36)); }
+    if lower.contains("docker") { return ("🐋", Color32::from_rgb(32, 139, 234)); }
+    if lower.contains("claude") { return ("🤖", Color32::from_rgb(217, 115, 68)); }
+    if lower.contains("blockbench") { return ("🎨", Color32::from_rgb(247, 174, 15)); }
+    
+    // Gaming
+    if lower.contains("steam") { return ("🎮", Color32::from_rgb(23, 26, 33)); }
+    if lower.contains("epic") { return ("🎯", Color32::from_rgb(18, 18, 18)); }
+    if lower.contains("roblox") { return ("🎪", Color32::from_rgb(228, 20, 50)); }
+    if lower.contains("minecraft") || lower.contains("modrinth") { return ("⛏️", Color32::from_rgb(94, 168, 0)); }
+    if lower.contains("gog") { return ("🎲", Color32::from_rgb(135, 95, 215)); }
+    
+    // Media
+    if lower.contains("vlc") { return ("🎥", Color32::from_rgb(255, 140, 0)); }
+    if lower.contains("spotify") { return ("🎵", Color32::from_rgb(30, 215, 96)); }
+    if lower.contains("obs") { return ("📹", Color32::from_rgb(48, 51, 56)); }
+    if lower.contains("audacity") { return ("🎙️", Color32::from_rgb(0, 83, 158)); }
+    if lower.contains("gimp") { return ("🖌️", Color32::from_rgb(90, 83, 76)); }
+    if lower.contains("photoshop") { return ("🎨", Color32::from_rgb(0, 112, 221)); }
+    
+    // Utilities
+    if lower.contains("7zip") || lower.contains("7-zip") { return ("📦", Color32::from_rgb(0, 112, 192)); }
+    if lower.contains("winrar") { return ("📚", Color32::from_rgb(0, 83, 183)); }
+    if lower.contains("notepad++") { return ("📝", Color32::from_rgb(144, 190, 90)); }
+    if lower.contains("qbittorrent") { return ("⬇️", Color32::from_rgb(50, 100, 255)); }
+    if lower.contains("winscp") { return ("📂", Color32::from_rgb(255, 180, 0)); }
+    if lower.contains("putty") { return ("⌨️", Color32::from_rgb(50, 50, 50)); }
+    if lower.contains("crystal") { return ("💎", Color32::from_rgb(50, 150, 220)); }
+    if lower.contains("clicker") { return ("👆", Color32::from_rgb(255, 100, 100)); }
+    if lower.contains("windhawk") { return ("🪝", Color32::from_rgb(80, 160, 240)); }
+    if lower.contains("shark") || lower.contains("aula") { return ("🖱️", Color32::from_rgb(220, 50, 80)); }
+    
+    // Default
+    ("📄", Color32::from_rgb(112, 84, 214))
+}
 
-fn card(ui: &mut egui::Ui, item: &mut Item, w: f32, busy: bool) -> bool {
+// ---------- item card with real app icons ----------
+
+fn card(ui: &mut egui::Ui, item: &mut Item, w: f32, busy: bool, zoom: f32) -> bool {
     let on = item.on;
+    let card_width = (w * zoom).max(120.0);
+    let icon_size = (28.0 * zoom).max(20.0);
+    let text_size = (13.0 * zoom).max(10.0);
+    let info_size = (10.5 * zoom).max(8.0);
+    
     let frame = egui::Frame::none().fill(if on { PICKED } else { CARD })
         .stroke(egui::Stroke::new(1.0_f32, if on { ACCENT } else { LINE }))
-        .rounding(12.0).inner_margin(10.0).show(ui, |ui| {
-            ui.set_width(w - 22.0);
-            ui.set_min_height(50.0); // Reduced from 76
+        .rounding(12.0 * zoom).inner_margin(10.0 * zoom).show(ui, |ui| {
+            ui.set_width(card_width - 22.0 * zoom);
+            ui.set_min_height(50.0 * zoom);
             let (name, ext) = item.name.rsplit_once('.').unwrap_or((&item.name, ""));
             let driver = ext.eq_ignore_ascii_case("zip") || item.category.eq_ignore_ascii_case("drivers");
             ui.horizontal(|ui| {
-                // Smaller icon (28x28 instead of 40x40)
-                let (icon, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
-                let tint = if driver { Color32::from_rgb(20, 140, 124) } else { Color32::from_rgb(112, 84, 214) };
-                ui.painter().rect_filled(icon, 8.0, tint);
-                let letter: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
-                ui.painter().text(icon.center(), egui::Align2::CENTER_CENTER, letter, egui::FontId::proportional(15.0), Color32::WHITE);
-                ui.add_space(3.0);
-                ui.allocate_ui(egui::vec2((ui.available_width() - 28.0).max(60.0), 28.0), |ui| ui.vertical(|ui| {
-                    // Smaller text (13.0 instead of 15.0)
-                    ui.add(egui::Label::new(RichText::new(name).size(13.0).color(INK)).truncate());
+                // Real app icon with emoji
+                let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(icon_size, icon_size), egui::Sense::hover());
+                let (emoji, color) = get_app_icon(name, driver);
+                ui.painter().rect_filled(icon_rect, 8.0 * zoom, color);
+                ui.painter().text(
+                    icon_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    emoji,
+                    egui::FontId::proportional(icon_size * 0.65),
+                    Color32::WHITE
+                );
+                ui.add_space(3.0 * zoom);
+                ui.allocate_ui(egui::vec2((ui.available_width() - icon_size).max(60.0), icon_size), |ui| ui.vertical(|ui| {
+                    ui.add(egui::Label::new(RichText::new(name).size(text_size).color(INK)).truncate());
                     let size_mb = item.size as f64 / 1_048_576.0;
-                    // More compact info line
                     let info = if driver { 
                         format!("Driver · {:.1} MB", size_mb)
                     } else {
                         format!("{:.1} MB", size_mb)
                     };
-                    ui.label(RichText::new(info).size(10.5).color(MUTED));
+                    ui.label(RichText::new(info).size(info_size).color(MUTED));
                 }));
             });
-            ui.add_space(4.0);
+            ui.add_space(4.0 * zoom);
             let percent = item.status.strip_prefix("Downloading ")
                 .and_then(|p| p.trim_end_matches('%').parse::<f32>().ok());
             if let Some(p) = percent {
-                ui.add(egui::ProgressBar::new(p / 100.0).desired_width(ui.available_width()).desired_height(4.0).fill(ACCENT));
+                ui.add(egui::ProgressBar::new(p / 100.0).desired_width(ui.available_width()).desired_height(4.0 * zoom).fill(ACCENT));
             } else if !item.status.is_empty() {
                 let color = match item.status.as_str() {
                     "Installed" | "Nothing to update" => GREEN,
@@ -414,31 +512,32 @@ fn card(ui: &mut egui::Ui, item: &mut Item, w: f32, busy: bool) -> bool {
                     "Restart needed" => AMBER,
                     _ => RED,
                 };
-                ui.add(egui::Label::new(RichText::new(&item.status).size(11.0).color(color)).truncate())
+                ui.add(egui::Label::new(RichText::new(&item.status).size(11.0 * zoom).color(color)).truncate())
                     .on_hover_text(&item.status);
             } else if !item.reason.is_empty() {
-                egui::Frame::none().fill(ACCENT.gamma_multiply(0.18)).rounding(6.0)
-                    .inner_margin(egui::vec2(6.0, 2.0)).show(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(&item.reason).size(10.0).color(ACCENT)).truncate());
+                egui::Frame::none().fill(ACCENT.gamma_multiply(0.18)).rounding(6.0 * zoom)
+                    .inner_margin(egui::vec2(6.0 * zoom, 2.0 * zoom)).show(ui, |ui| {
+                        ui.add(egui::Label::new(RichText::new(&item.reason).size(10.0 * zoom).color(ACCENT)).truncate());
                     });
             }
         });
 
-    // Smaller selection mark (9px instead of 11px)
+    // Smaller selection mark (scaled with zoom)
     let rect = frame.response.rect;
-    let (c, p) = (rect.right_top() + egui::vec2(-20.0, 20.0), ui.painter());
+    let mark_size = 9.0 * zoom;
+    let (c, p) = (rect.right_top() + egui::vec2(-20.0 * zoom, 20.0 * zoom), ui.painter());
     if on {
-        p.circle_filled(c, 9.0, ACCENT);
-        let dark = egui::Stroke::new(1.8_f32, DARK);
-        p.line_segment([c + egui::vec2(-4.0, 0.0), c + egui::vec2(-1.2, 3.2)], dark);
-        p.line_segment([c + egui::vec2(-1.2, 3.2), c + egui::vec2(4.5, -2.8)], dark);
+        p.circle_filled(c, mark_size, ACCENT);
+        let dark = egui::Stroke::new(1.8_f32 * zoom, DARK);
+        p.line_segment([c + egui::vec2(-4.0 * zoom, 0.0), c + egui::vec2(-1.2 * zoom, 3.2 * zoom)], dark);
+        p.line_segment([c + egui::vec2(-1.2 * zoom, 3.2 * zoom), c + egui::vec2(4.5 * zoom, -2.8 * zoom)], dark);
     } else {
-        p.circle_stroke(c, 9.0, egui::Stroke::new(1.3_f32, MUTED));
+        p.circle_stroke(c, mark_size, egui::Stroke::new(1.3_f32 * zoom, MUTED));
     }
 
     let click = frame.response.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     if click.hovered() && !on {
-        ui.painter().rect_stroke(rect, 12.0_f32, egui::Stroke::new(1.5_f32, ACCENT.gamma_multiply(0.5)));
+        ui.painter().rect_stroke(rect, 12.0_f32 * zoom, egui::Stroke::new(1.5_f32, ACCENT.gamma_multiply(0.5)));
     }
     if !busy && click.clicked() {
         item.on = !item.on;
@@ -655,6 +754,21 @@ impl eframe::App for App {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(format!("{} items", shown.len())).size(13.0).color(MUTED));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            // Zoom controls
+                            ui.label(RichText::new(format!("{}%", (self.zoom_level * 100.0) as i32)).size(11.0).color(MUTED));
+                            if ui.add_enabled(self.zoom_level < 2.0, egui::Button::new("🔍+").min_size(egui::vec2(32.0, 24.0)))
+                                .on_hover_text("Zoom in").clicked() {
+                                self.zoom_level = (self.zoom_level + 0.25).min(2.0);
+                            }
+                            if ui.add_enabled(self.zoom_level > 0.5, egui::Button::new("🔍-").min_size(egui::vec2(32.0, 24.0)))
+                                .on_hover_text("Zoom out").clicked() {
+                                self.zoom_level = (self.zoom_level - 0.25).max(0.5);
+                            }
+                            if ui.add(egui::Button::new("100%").min_size(egui::vec2(42.0, 24.0)))
+                                .on_hover_text("Reset zoom").clicked() {
+                                self.zoom_level = 1.0;
+                            }
+                            ui.separator();
                             for (text, on) in [("Select none", false), ("Select all", true)] {
                                 if ui.add_enabled(!busy, ghost(text)).clicked() {
                                     for &n in &shown { s.items[n].on = on; }
@@ -672,15 +786,16 @@ impl eframe::App for App {
                     }
                     egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
                         let avail = ui.available_width() - 8.0;
-                        let cols = (((avail + GAP) / (MIN_CARD + GAP)).floor() as usize).clamp(1, 3);
+                        let min_card_scaled = MIN_CARD * self.zoom_level;
+                        let cols = (((avail + GAP) / (min_card_scaled + GAP)).floor() as usize).clamp(1, 8);
                         let w = (avail - GAP * (cols - 1) as f32) / cols as f32;
-                        ui.spacing_mut().item_spacing.y = GAP;
+                        ui.spacing_mut().item_spacing.y = GAP * self.zoom_level;
                         let mut toggled = false;
                         for chunk in shown.chunks(cols) {
                             ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = GAP;
+                                ui.spacing_mut().item_spacing.x = GAP * self.zoom_level;
                                 for &n in chunk {
-                                    if card(ui, &mut s.items[n], w, busy) { toggled = true; }
+                                    if card(ui, &mut s.items[n], w, busy, self.zoom_level) { toggled = true; }
                                 }
                             });
                         }
@@ -734,6 +849,7 @@ fn main() -> eframe::Result {
             search: String::new(),
             splash_from: None,
             fade_progress: 0.0,
+            zoom_level: 1.0,
         };
         app.detect(&cc.egui_ctx);
         // GitHub is the default source, so a fresh install connects straight away
