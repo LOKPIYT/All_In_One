@@ -32,7 +32,15 @@ const GAP: f32 = 10.0;
 const MIN_CARD: f32 = 180.0; // Made 3x smaller (was 290)
 
 #[derive(Default)]
-struct State { items: Vec<Item>, message: String, busy: bool, loading: bool, total: usize, done: usize, hw: Option<hw::Hardware> }
+struct State { 
+    items: Vec<Item>, 
+    message: String, 
+    busy: bool, 
+    loading: bool, 
+    total: usize, 
+    done: usize, 
+    hw: Option<hw::Hardware>,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page { Library, Settings }
@@ -398,7 +406,193 @@ fn note(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).size(12.5).color(MUTED));
 }
 
-// Get color and emoji icon for installer based on name
+// Draw real-looking app icons using shapes (better than emoji)
+fn draw_app_icon(p: &egui::Painter, rect: egui::Rect, name: &str, is_driver: bool) {
+    let center = rect.center();
+    let size = rect.width();
+    let lower = name.to_lowercase();
+    
+    if is_driver {
+        // Wrench icon
+        let color = Color32::from_rgb(20, 140, 124);
+        p.rect_filled(rect, size * 0.25, color);
+        // Draw wrench shape
+        let s = size * 0.4;
+        p.line_segment(
+            [center + egui::vec2(-s*0.3, -s*0.3), center + egui::vec2(s*0.3, s*0.3)],
+            egui::Stroke::new(size * 0.15, Color32::WHITE)
+        );
+        p.circle_filled(center + egui::vec2(-s*0.3, -s*0.3), size * 0.12, Color32::WHITE);
+        p.circle_filled(center + egui::vec2(s*0.3, s*0.3), size * 0.12, Color32::WHITE);
+        return;
+    }
+    
+    // Firefox
+    if lower.contains("firefox") {
+        let orange = Color32::from_rgb(255, 149, 0);
+        let yellow = Color32::from_rgb(255, 200, 50);
+        p.circle_filled(center, size * 0.5, orange);
+        p.circle_filled(center + egui::vec2(size*0.1, -size*0.1), size * 0.35, yellow);
+        p.circle_filled(center + egui::vec2(-size*0.15, size*0.1), size * 0.25, Color32::from_rgb(200, 100, 0));
+        return;
+    }
+    
+    // Chrome
+    if lower.contains("chrome") {
+        let blue = Color32::from_rgb(66, 133, 244);
+        let red = Color32::from_rgb(234, 67, 53);
+        let yellow = Color32::from_rgb(251, 188, 5);
+        let green = Color32::from_rgb(52, 168, 83);
+        
+        p.circle_filled(center, size * 0.5, Color32::WHITE);
+        // Three colored segments
+        p.circle_filled(center + egui::vec2(0.0, -size*0.2), size * 0.2, blue);
+        p.circle_filled(center + egui::vec2(-size*0.17, size*0.1), size * 0.2, red);
+        p.circle_filled(center + egui::vec2(size*0.17, size*0.1), size * 0.2, yellow);
+        p.circle_filled(center, size * 0.25, blue);
+        return;
+    }
+    
+    // Discord
+    if lower.contains("discord") {
+        let discord_blue = Color32::from_rgb(88, 101, 242);
+        p.rect_filled(rect, size * 0.25, discord_blue);
+        // Controller shape
+        p.circle_filled(center + egui::vec2(-size*0.15, -size*0.05), size * 0.1, Color32::WHITE);
+        p.circle_filled(center + egui::vec2(size*0.15, -size*0.05), size * 0.1, Color32::WHITE);
+        // Smile
+        let mouth_y = size * 0.15;
+        p.line_segment(
+            [center + egui::vec2(-size*0.2, mouth_y), center + egui::vec2(size*0.2, mouth_y)],
+            egui::Stroke::new(size * 0.08, Color32::WHITE)
+        );
+        return;
+    }
+    
+    // Steam
+    if lower.contains("steam") {
+        let steam_dark = Color32::from_rgb(23, 26, 33);
+        let steam_blue = Color32::from_rgb(102, 192, 244);
+        p.rect_filled(rect, size * 0.2, steam_dark);
+        // Gear wheel
+        p.circle_filled(center, size * 0.35, steam_blue);
+        p.circle_filled(center, size * 0.2, steam_dark);
+        // Connecting arm
+        p.line_segment(
+            [center, center + egui::vec2(size*0.25, size*0.25)],
+            egui::Stroke::new(size * 0.1, steam_blue)
+        );
+        p.circle_filled(center + egui::vec2(size*0.25, size*0.25), size * 0.12, steam_blue);
+        return;
+    }
+    
+    // Git
+    if lower.contains("git") {
+        let git_orange = Color32::from_rgb(240, 80, 50);
+        p.rect_filled(rect, size * 0.2, git_orange);
+        // Diamond shape
+        let points = vec![
+            center + egui::vec2(0.0, -size*0.3),
+            center + egui::vec2(size*0.3, 0.0),
+            center + egui::vec2(0.0, size*0.3),
+            center + egui::vec2(-size*0.3, 0.0),
+        ];
+        p.add(egui::Shape::convex_polygon(points, Color32::WHITE, egui::Stroke::NONE));
+        return;
+    }
+    
+    // VS Code
+    if lower.contains("vscode") || lower.contains("code") {
+        let vscode_blue = Color32::from_rgb(0, 122, 204);
+        p.rect_filled(rect, size * 0.15, vscode_blue);
+        // VS Code chevron
+        let s = size * 0.35;
+        let points = vec![
+            center + egui::vec2(-s*0.3, -s),
+            center + egui::vec2(s*0.5, 0.0),
+            center + egui::vec2(-s*0.3, s),
+            center + egui::vec2(0.0, s*0.6),
+            center + egui::vec2(s*0.3, 0.0),
+            center + egui::vec2(0.0, -s*0.6),
+        ];
+        p.add(egui::Shape::convex_polygon(points, Color32::WHITE, egui::Stroke::NONE));
+        return;
+    }
+    
+    // Python
+    if lower.contains("python") {
+        let py_blue = Color32::from_rgb(55, 118, 171);
+        let py_yellow = Color32::from_rgb(255, 212, 59);
+        p.rect_filled(rect, size * 0.2, Color32::WHITE);
+        // Two snakes
+        p.circle_filled(center + egui::vec2(-size*0.12, -size*0.12), size * 0.18, py_blue);
+        p.circle_filled(center + egui::vec2(size*0.12, size*0.12), size * 0.18, py_yellow);
+        return;
+    }
+    
+    // Roblox
+    if lower.contains("roblox") {
+        let roblox_red = Color32::from_rgb(228, 20, 50);
+        p.rect_filled(rect, size * 0.15, roblox_red);
+        // Tilted square
+        let s = size * 0.3;
+        let angle = 0.3_f32;
+        let points = vec![
+            center + egui::vec2(-s * angle.cos(), -s * angle.sin()),
+            center + egui::vec2(s * angle.sin(), -s * angle.cos()),
+            center + egui::vec2(s * angle.cos(), s * angle.sin()),
+            center + egui::vec2(-s * angle.sin(), s * angle.cos()),
+        ];
+        p.add(egui::Shape::convex_polygon(points, Color32::WHITE, egui::Stroke::NONE));
+        return;
+    }
+    
+    // 7-Zip
+    if lower.contains("7zip") || lower.contains("7-zip") {
+        let zip_blue = Color32::from_rgb(0, 112, 192);
+        p.rect_filled(rect, size * 0.2, zip_blue);
+        // "7" shape
+        p.text(center, egui::Align2::CENTER_CENTER, "7", 
+            egui::FontId::proportional(size * 0.6), Color32::WHITE);
+        return;
+    }
+    
+    // OBS
+    if lower.contains("obs") {
+        let obs_dark = Color32::from_rgb(48, 51, 56);
+        p.rect_filled(rect, size * 0.2, obs_dark);
+        // Camera/circle
+        p.circle_filled(center, size * 0.35, Color32::WHITE);
+        p.circle_stroke(center, size * 0.25, egui::Stroke::new(size * 0.08, obs_dark));
+        return;
+    }
+    
+    // VLC
+    if lower.contains("vlc") {
+        let vlc_orange = Color32::from_rgb(255, 140, 0);
+        p.rect_filled(rect, size * 0.2, vlc_orange);
+        // Traffic cone
+        let cone_points = vec![
+            center + egui::vec2(0.0, -size*0.35),
+            center + egui::vec2(size*0.25, size*0.2),
+            center + egui::vec2(-size*0.25, size*0.2),
+        ];
+        p.add(egui::Shape::convex_polygon(cone_points, Color32::WHITE, egui::Stroke::NONE));
+        // Base
+        p.rect_filled(
+            egui::Rect::from_center_size(center + egui::vec2(0.0, size*0.3), egui::vec2(size*0.6, size*0.15)),
+            size * 0.05,
+            Color32::WHITE
+        );
+        return;
+    }
+    
+    // Default - generic app icon
+    let (emoji, color) = get_app_icon(name, is_driver);
+    p.rect_filled(rect, size * 0.25, color);
+    p.text(center, egui::Align2::CENTER_CENTER, emoji, 
+        egui::FontId::proportional(size * 0.55), Color32::WHITE);
+}
 fn get_app_icon(name: &str, is_driver: bool) -> (&'static str, Color32) {
     if is_driver {
         return ("🔧", Color32::from_rgb(20, 140, 124));
@@ -477,17 +671,10 @@ fn card(ui: &mut egui::Ui, item: &mut Item, w: f32, busy: bool, zoom: f32) -> bo
             let (name, ext) = item.name.rsplit_once('.').unwrap_or((&item.name, ""));
             let driver = ext.eq_ignore_ascii_case("zip") || item.category.eq_ignore_ascii_case("drivers");
             ui.horizontal(|ui| {
-                // Real app icon with emoji
+                // Real app icon drawn with shapes
                 let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(icon_size, icon_size), egui::Sense::hover());
-                let (emoji, color) = get_app_icon(name, driver);
-                ui.painter().rect_filled(icon_rect, 8.0 * zoom, color);
-                ui.painter().text(
-                    icon_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    emoji,
-                    egui::FontId::proportional(icon_size * 0.65),
-                    Color32::WHITE
-                );
+                draw_app_icon(ui.painter(), icon_rect, name, driver);
+                
                 ui.add_space(3.0 * zoom);
                 ui.allocate_ui(egui::vec2((ui.available_width() - icon_size).max(60.0), icon_size), |ui| ui.vertical(|ui| {
                     ui.add(egui::Label::new(RichText::new(name).size(text_size).color(INK)).truncate());
