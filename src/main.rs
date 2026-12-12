@@ -230,11 +230,11 @@ fn splash(ui: &mut egui::Ui, title: &str) {
     for k in (1..=8).rev() {
         let alpha = 0.12 * (1.0 - k as f32 / 9.0);
         let past_angle = angle - k as f32 * 0.03;
-        draw_rotated_icon(p, center, size, past_angle, ACCENT.gamma_multiply(alpha), alpha, 15.0); // Rounded corners
+        draw_rotated_icon_simple(p, center, size, past_angle, ACCENT.gamma_multiply(alpha), alpha);
     }
     
-    // Main icon at current rotation with smooth rounded corners
-    draw_rotated_icon(p, center, size, angle, ACCENT, 1.0, 15.0);
+    // Main icon at current rotation
+    draw_rotated_icon_simple(p, center, size, angle, ACCENT, 1.0);
 
     // Loading dots
     for i in 0..3 {
@@ -255,109 +255,48 @@ fn splash(ui: &mut egui::Ui, title: &str) {
     ui.ctx().request_repaint();
 }
 
-// Helper function to draw the icon at a specific rotation with rounded corners
-fn draw_rotated_icon(p: &egui::Painter, center: egui::Pos2, size: f32, angle: f32, bg_color: Color32, alpha: f32, rounding: f32) {
+// Draw the app icon - blue rounded square with white rounded squares inside (matching the design)
+fn draw_rotated_icon_simple(p: &egui::Painter, center: egui::Pos2, size: f32, angle: f32, bg_color: Color32, alpha: f32) {
     let (sin, cos) = angle.sin_cos();
+    let half = size / 2.0;
     
-    // Transform a point by rotation around center
+    // Helper to rotate a point around center
     let rotate = |offset: egui::Vec2| -> egui::Pos2 {
         let x = offset.x * cos - offset.y * sin;
         let y = offset.x * sin + offset.y * cos;
         center + vec2(x, y)
     };
     
-    // Draw background square (rotated) with rounded corners
-    let half = size / 2.0;
-    let corners = [
-        rotate(vec2(-half, -half)),
-        rotate(vec2(half, -half)),
-        rotate(vec2(half, half)),
-        rotate(vec2(-half, half)),
+    // Background: blue rounded square (using circle approximation for smooth rotation)
+    let segments = 40;
+    let mut bg_points = Vec::new();
+    for i in 0..segments {
+        let t = i as f32 / segments as f32;
+        let a = t * std::f32::consts::TAU;
+        bg_points.push(rotate(vec2(a.cos() * half, a.sin() * half)));
+    }
+    p.add(egui::Shape::convex_polygon(bg_points, bg_color, Stroke::NONE));
+    
+    // White rounded squares arranged in 2x2 grid
+    let gap = size * 0.08;
+    let sq_size = (size - gap * 3.0) / 2.0;
+    let positions = [
+        vec2(-gap/2.0 - sq_size/2.0, -gap/2.0 - sq_size/2.0), // top-left
+        vec2(gap/2.0 + sq_size/2.0, -gap/2.0 - sq_size/2.0),  // top-right
+        vec2(-gap/2.0 - sq_size/2.0, gap/2.0 + sq_size/2.0),  // bottom-left
+        vec2(gap/2.0 + sq_size/2.0, gap/2.0 + sq_size/2.0),   // bottom-right
     ];
     
-    // Create rounded rectangle using path
-    let _rect_center = center;
-    let _rect = egui::Rect::from_center_size(_rect_center, vec2(size, size));
-    
-    // Use painter's rect with rounding (need to handle rotation differently)
-    // For rotated rounded rect, we'll use a mesh
-    use egui::epaint::PathShape;
-    let mut path = Vec::new();
-    
-    // Create rounded corners manually
-    let corner_segments = 8;
-    let corner_radius = rounding;
-    
-    for corner_idx in 0..4 {
-        let corner_angle = corner_idx as f32 * std::f32::consts::FRAC_PI_2;
-        
-        // Corner position in local space
-        let corner_offset = vec2(
-            if corner_idx == 0 || corner_idx == 3 { half - corner_radius } else { -half + corner_radius },
-            if corner_idx < 2 { -half + corner_radius } else { half - corner_radius }
-        );
-        
-        // Add arc for rounded corner
-        for seg in 0..=corner_segments {
-            let seg_angle = corner_angle + (seg as f32 / corner_segments as f32) * std::f32::consts::FRAC_PI_2;
-            let arc_offset = vec2(seg_angle.cos(), seg_angle.sin()) * corner_radius;
-            let point_offset = corner_offset + arc_offset;
-            path.push(rotate(point_offset));
+    for pos in positions {
+        let sq_half = sq_size / 2.0;
+        let mut sq_points = Vec::new();
+        for i in 0..20 {
+            let t = i as f32 / 20.0;
+            let a = t * std::f32::consts::TAU;
+            sq_points.push(rotate(pos + vec2(a.cos() * sq_half, a.sin() * sq_half)));
         }
+        p.add(egui::Shape::convex_polygon(sq_points, Color32::WHITE.gamma_multiply(alpha), Stroke::NONE));
     }
-    
-    p.add(PathShape::convex_polygon(path, bg_color, Stroke::NONE));
-    
-    // White squares positions (relative to icon center)
-    let square_offset = size / 10.0;
-    let big_square = size / 5.0;
-    let small_square = size / 7.0;
-    let inner_rounding = rounding * 0.4; // Proportional rounding for inner squares
-    
-    // Draw big square (top-left)
-    draw_rotated_rounded_rect(p, rotate(vec2(-square_offset, -square_offset)), big_square, angle, Color32::WHITE.gamma_multiply(alpha), inner_rounding);
-    
-    // Draw small squares
-    draw_rotated_rounded_rect(p, rotate(vec2(square_offset * 1.2, -square_offset)), small_square, angle, Color32::WHITE.gamma_multiply(0.6 * alpha), inner_rounding * 0.8);
-    draw_rotated_rounded_rect(p, rotate(vec2(-square_offset, square_offset * 1.2)), small_square, angle, Color32::WHITE.gamma_multiply(0.6 * alpha), inner_rounding * 0.8);
-    draw_rotated_rounded_rect(p, rotate(vec2(square_offset * 1.2, square_offset * 1.2)), small_square, angle, Color32::WHITE.gamma_multiply(0.35 * alpha), inner_rounding * 0.8);
-}
-
-// Draw a rotated rounded rectangle
-fn draw_rotated_rounded_rect(p: &egui::Painter, center: egui::Pos2, size: f32, angle: f32, color: Color32, rounding: f32) {
-    let (sin, cos) = angle.sin_cos();
-    let half = size / 2.0;
-    let corner_segments = 6;
-    
-    let mut path = Vec::new();
-    
-    // Create rounded corners
-    for corner_idx in 0..4 {
-        let corner_angle = corner_idx as f32 * std::f32::consts::FRAC_PI_2;
-        
-        // Corner position in local space
-        let local_corner = vec2(
-            if corner_idx == 0 || corner_idx == 3 { half - rounding } else { -half + rounding },
-            if corner_idx < 2 { -half + rounding } else { half - rounding }
-        );
-        
-        // Add arc for rounded corner
-        for seg in 0..=corner_segments {
-            let seg_angle = corner_angle + (seg as f32 / corner_segments as f32) * std::f32::consts::FRAC_PI_2;
-            let arc_offset = vec2(seg_angle.cos(), seg_angle.sin()) * rounding;
-            let point = local_corner + arc_offset;
-            
-            // Rotate point
-            let rotated = vec2(
-                point.x * cos - point.y * sin,
-                point.x * sin + point.y * cos
-            );
-            
-            path.push(center + rotated);
-        }
-    }
-    
-    p.add(egui::epaint::PathShape::convex_polygon(path, color, Stroke::NONE));
 }
 
 // ---------- small widgets ----------
