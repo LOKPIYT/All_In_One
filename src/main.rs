@@ -175,21 +175,25 @@ impl App {
 
 // ---------- loading screen with real rotating app icon ----------
 
-// Draw the real All_In_One app icon (4-block grid logo)
+// Draw the real All_In_One app icon (4-block grid logo) - rotates as one unit
 fn draw_real_app_icon(p: &egui::Painter, center: egui::Pos2, size: f32, angle: f32, lift: f32) {
     let (sin, cos) = angle.sin_cos();
     let half = size * 0.5;
     
-    // Main background rounded square
-    let main_rect = egui::Rect::from_center_size(
-        center - egui::vec2(0.0, lift),
-        egui::vec2(size, size)
-    );
-    p.rect_filled(main_rect, size * 0.22, ACCENT);
+    let icon_center = center - egui::vec2(0.0, lift);
     
-    // Four blocks (actual app logo design)
+    // Draw background square rotated as polygon
+    let square_corners = [(-half, -half), (half, -half), (half, half), (-half, half)];
+    let mut rotated_square: Vec<egui::Pos2> = Vec::new();
+    for (dx, dy) in square_corners {
+        let rotated_x = dx * cos - dy * sin;
+        let rotated_y = dx * sin + dy * cos;
+        rotated_square.push(icon_center + egui::vec2(rotated_x, rotated_y));
+    }
+    p.add(egui::Shape::convex_polygon(rotated_square, ACCENT, egui::Stroke::NONE));
+    
+    // Four blocks - all rotated together
     let block_size = size * 0.28;
-    let gap = size * 0.08;
     let positions = [
         (-half * 0.5, -half * 0.5),  // Top-left
         (half * 0.5, -half * 0.5),   // Top-right
@@ -198,13 +202,20 @@ fn draw_real_app_icon(p: &egui::Painter, center: egui::Pos2, size: f32, angle: f
     ];
     
     for (dx, dy) in positions {
-        // Apply rotation
         let rotated_x = dx * cos - dy * sin;
         let rotated_y = dx * sin + dy * cos;
+        let block_center = icon_center + egui::vec2(rotated_x, rotated_y);
         
-        let pos = center + egui::vec2(rotated_x, rotated_y - lift);
-        let rect = egui::Rect::from_center_size(pos, egui::vec2(block_size, block_size));
-        p.rect_filled(rect, block_size * 0.3, DARK);
+        // Rotate block corners
+        let bh = block_size * 0.5;
+        let block_corners = [(-bh, -bh), (bh, -bh), (bh, bh), (-bh, bh)];
+        let mut rotated_block: Vec<egui::Pos2> = Vec::new();
+        for (bdx, bdy) in block_corners {
+            let rot_bx = bdx * cos - bdy * sin;
+            let rot_by = bdx * sin + bdy * cos;
+            rotated_block.push(block_center + egui::vec2(rot_bx, rot_by));
+        }
+        p.add(egui::Shape::convex_polygon(rotated_block, DARK, egui::Stroke::NONE));
     }
 }
 
@@ -252,12 +263,17 @@ fn rotating_icon(p: &egui::Painter, center: egui::Pos2, t: f32, size: f32) {
 fn draw_real_app_icon_alpha(p: &egui::Painter, center: egui::Pos2, size: f32, angle: f32, lift: f32, alpha: f32) {
     let (sin, cos) = angle.sin_cos();
     let half = size * 0.5;
+    let icon_center = center - egui::vec2(0.0, lift);
     
-    let main_rect = egui::Rect::from_center_size(
-        center - egui::vec2(0.0, lift),
-        egui::vec2(size, size)
-    );
-    p.rect_filled(main_rect, size * 0.22, ACCENT.gamma_multiply(alpha));
+    // Background square with alpha
+    let square_corners = [(-half, -half), (half, -half), (half, half), (-half, half)];
+    let mut rotated_square: Vec<egui::Pos2> = Vec::new();
+    for (dx, dy) in square_corners {
+        let rotated_x = dx * cos - dy * sin;
+        let rotated_y = dx * sin + dy * cos;
+        rotated_square.push(icon_center + egui::vec2(rotated_x, rotated_y));
+    }
+    p.add(egui::Shape::convex_polygon(rotated_square, ACCENT.gamma_multiply(alpha), egui::Stroke::NONE));
     
     let block_size = size * 0.28;
     let positions = [
@@ -270,10 +286,17 @@ fn draw_real_app_icon_alpha(p: &egui::Painter, center: egui::Pos2, size: f32, an
     for (dx, dy) in positions {
         let rotated_x = dx * cos - dy * sin;
         let rotated_y = dx * sin + dy * cos;
+        let block_center = icon_center + egui::vec2(rotated_x, rotated_y);
         
-        let pos = center + egui::vec2(rotated_x, rotated_y - lift);
-        let rect = egui::Rect::from_center_size(pos, egui::vec2(block_size, block_size));
-        p.rect_filled(rect, block_size * 0.3, DARK.gamma_multiply(alpha));
+        let bh = block_size * 0.5;
+        let block_corners = [(-bh, -bh), (bh, -bh), (bh, bh), (-bh, bh)];
+        let mut rotated_block: Vec<egui::Pos2> = Vec::new();
+        for (bdx, bdy) in block_corners {
+            let rot_bx = bdx * cos - bdy * sin;
+            let rot_by = bdx * sin + bdy * cos;
+            rotated_block.push(block_center + egui::vec2(rot_bx, rot_by));
+        }
+        p.add(egui::Shape::convex_polygon(rotated_block, DARK.gamma_multiply(alpha), egui::Stroke::NONE));
     }
 }
 
