@@ -37,7 +37,17 @@ struct State { items: Vec<Item>, message: String, busy: bool, loading: bool, tot
 #[derive(Clone, Copy, PartialEq)]
 enum Page { Library, Settings }
 
-struct App { cfg: Cfg, goal: String, state: Arc<Mutex<State>>, confirm: bool, tab: String, page: Page, search: String, splash_from: Option<f64> }
+struct App { 
+    cfg: Cfg, 
+    goal: String, 
+    state: Arc<Mutex<State>>, 
+    confirm: bool, 
+    tab: String, 
+    page: Page, 
+    search: String, 
+    splash_from: Option<f64>,
+    fade_progress: f32, // 0.0 = splash, 1.0 = main UI
+}
 
 fn head(text: &str, size: f32) -> RichText {
     RichText::new(text).size(size).family(FontFamily::Name("head".into()))
@@ -154,166 +164,113 @@ impl App {
     }
 }
 
-// ---------- loading screen with modern icon animation ----------
+// ---------- loading screen with rotating app icon ----------
 
-// Modern app icon with smooth pulsing animation
-fn app_icon(p: &egui::Painter, center: egui::Pos2, t: f32, size: f32) {
-    // Pulsing scale effect
-    let pulse = (t * 2.0).sin() * 0.08 + 1.0;
-    let s = size * pulse;
+// Rotating app icon with smooth motion blur
+fn rotating_icon(p: &egui::Painter, center: egui::Pos2, t: f32, size: f32) {
+    use std::f32::consts::{FRAC_PI_2, PI};
     
-    // Main rounded square background with gradient effect
-    let rect = egui::Rect::from_center_size(center, egui::vec2(s, s));
+    // Smooth easing function for natural motion
+    let smooth = |x: f32| {
+        let x = x.clamp(0.0, 1.0);
+        x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
+    };
     
-    // Gradient background (simulated with multiple layers)
-    for i in 0..5 {
-        let alpha = 0.2 - i as f32 * 0.03;
-        let offset = i as f32 * 1.5;
-        let r = egui::Rect::from_center_size(
-            center + egui::vec2(offset, offset),
-            egui::vec2(s, s)
-        );
-        p.rect_filled(r, s * 0.25, ACCENT.gamma_multiply(alpha));
+    // Rotation cycle: spin past 90 degrees, then settle back smoothly
+    let u = (t / 0.8).rem_euclid(1.0) / 0.9;
+    let past = 0.42; // overshoot amount in radians
+    let angle = if u < 0.6 {
+        smooth(u / 0.6) * (FRAC_PI_2 + past)
+    } else {
+        FRAC_PI_2 + past * (1.0 - smooth((u - 0.6) / 0.4))
+    };
+    
+    // Slight lift during rotation for depth
+    let lift = (smooth(u / 0.6) * PI).sin() * 20.0;
+    
+    let (sin, cos) = angle.sin_cos();
+    
+    // Draw motion blur trail (previous frames with fading alpha)
+    for k in (1..=12).rev() {
+        let trail_t = t - k as f32 * 0.008;
+        let trail_u = (trail_t / 0.8).rem_euclid(1.0) / 0.9;
+        let trail_angle = if trail_u < 0.6 {
+            smooth(trail_u / 0.6) * (FRAC_PI_2 + past)
+        } else {
+            FRAC_PI_2 + past * (1.0 - smooth((trail_u - 0.6) / 0.4))
+        };
+        let trail_lift = (smooth(trail_u / 0.6) * PI).sin() * 20.0;
+        let (trail_sin, trail_cos) = trail_angle.sin_cos();
+        
+        let alpha = 0.12 * (1.0 - k as f32 / 13.0);
+        draw_app_icon_rotated(p, center, size, trail_cos, trail_sin, trail_lift, ACCENT.gamma_multiply(alpha));
     }
     
-    // Main icon background
-    p.rect_filled(rect, s * 0.25, ACCENT);
+    // Main icon (full brightness)
+    draw_app_icon_rotated(p, center, size, cos, sin, lift, ACCENT);
+}
+
+// Draw the 4-block app icon with rotation transform
+fn draw_app_icon_rotated(p: &egui::Painter, center: egui::Pos2, size: f32, cos: f32, sin: f32, lift: f32, color: Color32) {
+    let half = size * 0.5;
+    let block_size = size * 0.35;
+    let gap = size * 0.1;
+    let corner_radius = size * 0.15;
     
-    // Four animated blocks inside
-    let block_size = s * 0.18;
-    let spacing = s * 0.12;
+    // Create rounded square outline with four blocks
+    let positions = [
+        (-half + block_size * 0.5, -half + block_size * 0.5),  // Top-left
+        (half - block_size * 0.5, -half + block_size * 0.5),   // Top-right
+        (-half + block_size * 0.5, half - block_size * 0.5),   // Bottom-left
+        (half - block_size * 0.5, half - block_size * 0.5),    // Bottom-right
+    ];
     
-    for (dx, dy, delay) in [
-        (-1.0, -1.0, 0.0),
-        (1.0, -1.0, 0.1),
-        (-1.0, 1.0, 0.2),
-        (1.0, 1.0, 0.3),
-    ] {
-        let wave = ((t * 3.0 + delay).sin() + 1.0) / 2.0;
-        let block_pulse = 1.0 + wave * 0.15;
-        let block_center = center + egui::vec2(dx * spacing, dy * spacing);
-        let block_rect = egui::Rect::from_center_size(
-            block_center,
-            egui::vec2(block_size * block_pulse, block_size * block_pulse)
-        );
+    // Draw each block with rotation
+    for (dx, dy) in positions {
+        let local_x = dx;
+        let local_y = dy;
         
-        // Rotating effect
-        let _rotation = t * 0.5 + delay;
-        let alpha = 0.9 + wave * 0.1;
+        // Apply rotation transform
+        let rotated_x = local_x * cos - local_y * sin;
+        let rotated_y = local_x * sin + local_y * cos;
         
-        p.rect_filled(block_rect, block_size * 0.3, DARK.gamma_multiply(alpha));
+        let pos = center + egui::vec2(rotated_x, rotated_y - lift);
+        let rect = egui::Rect::from_center_size(pos, egui::vec2(block_size - gap, block_size - gap));
         
-        // Glow effect
-        p.circle_filled(block_center, block_size * 0.7, DARK.gamma_multiply(0.1 * wave));
-    }
-    
-    // Outer glow ring
-    let glow_radius = s * 0.6 + ((t * 2.5).sin() + 1.0) * 3.0;
-    for i in 0..8 {
-        let alpha = 0.08 / (i + 1) as f32;
-        p.circle_stroke(
-            center,
-            glow_radius + i as f32 * 2.0,
-            egui::Stroke::new(2.0, ACCENT.gamma_multiply(alpha))
-        );
+        p.rect_filled(rect, corner_radius, color);
     }
 }
 
-// Loading dots with wave effect
+// Loading dots beneath the icon
 fn loading_dots(p: &egui::Painter, center: egui::Pos2, t: f32) {
-    for i in 0..5 {
-        let phase = t * 4.0 - i as f32 * 0.3;
-        let wave = ((phase).sin() + 1.0) / 2.0;
-        let y_offset = wave * 8.0 - 4.0;
-        let alpha = 0.4 + wave * 0.6;
-        let size = 3.0 + wave * 2.0;
-        
-        let pos = center + egui::vec2((i as f32 - 2.0) * 16.0, y_offset);
-        
-        // Glow
-        p.circle_filled(pos, size * 1.5, ACCENT.gamma_multiply(0.2 * alpha));
-        // Dot
-        p.circle_filled(pos, size, ACCENT.gamma_multiply(alpha));
-    }
-}
-
-// Progress arc around the icon
-fn progress_arc(p: &egui::Painter, center: egui::Pos2, t: f32, radius: f32) {
-    let progress = (t * 1.5).rem_euclid(2.0);
-    let start_angle = progress * std::f32::consts::PI;
-    let end_angle = start_angle + std::f32::consts::PI * 0.6;
-    
-    let points = 50;
-    for i in 0..points {
-        let angle = start_angle + (end_angle - start_angle) * i as f32 / points as f32;
-        let next_angle = start_angle + (end_angle - start_angle) * (i + 1) as f32 / points as f32;
-        
-        let p1 = center + egui::vec2(angle.cos() * radius, angle.sin() * radius);
-        let p2 = center + egui::vec2(next_angle.cos() * radius, next_angle.sin() * radius);
-        
-        let alpha = (i as f32 / points as f32) * 0.8;
-        p.line_segment(
-            [p1, p2],
-            egui::Stroke::new(3.0, ACCENT.gamma_multiply(alpha))
-        );
+    for i in 0..3 {
+        let wave = ((t * 8.0 - i as f32 * 0.8).sin() + 1.0) / 2.0;
+        let pos = center + egui::vec2((i as f32 - 1.0) * 18.0, 66.0);
+        p.circle_filled(pos, 3.0 + wave * 2.5, INK.gamma_multiply(0.3 + wave * 0.7));
     }
 }
 
 fn splash(ui: &mut egui::Ui, title: &str) {
     let t = ui.input(|i| i.time) as f32;
-    let center = ui.max_rect().center() - egui::vec2(0.0, 50.0);
+    let center = ui.max_rect().center() - egui::vec2(0.0, 40.0);
     let p = ui.painter();
 
-    // Animated background particles
-    for i in 0..12 {
-        let angle = (i as f32 / 12.0) * std::f32::consts::TAU + t * 0.3;
-        let distance = 120.0 + ((t + i as f32 * 0.5).sin() * 20.0);
-        let pos = center + egui::vec2(angle.cos() * distance, angle.sin() * distance);
-        let wave = ((t * 2.0 + i as f32 * 0.3).sin() + 1.0) / 2.0;
-        p.circle_filled(pos, 2.0 + wave * 1.5, ACCENT.gamma_multiply(0.1 + wave * 0.15));
-    }
-
-    // Progress arc
-    progress_arc(p, center, t, 75.0);
+    // Rotating app icon with motion blur
+    rotating_icon(p, center, t, 80.0);
     
-    // Main app icon
-    app_icon(p, center, t, 90.0);
-    
-    // Loading dots below icon
-    loading_dots(p, center + egui::vec2(0.0, 80.0), t);
+    // Loading dots
+    loading_dots(p, center, t);
 
-    // Title text with fade effect
-    let title_alpha = ((t * 2.0).sin() + 1.0) / 2.0 * 0.3 + 0.7;
-    p.text(
-        center + egui::vec2(0.0, 120.0),
-        egui::Align2::CENTER_CENTER,
-        title,
-        egui::FontId::proportional(18.0),
-        INK.gamma_multiply(title_alpha)
-    );
-
-    // Rotating tips with smooth transitions
+    // Rotating tips
     let tips = [
-        "🚀 Drivers are installed first",
-        "✨ Click a card to select or skip it",
-        "🌐 Installers come from GitHub by default",
-        "💾 Keep your Wi-Fi driver on USB stick",
-        "⚡ Silent installation with smart detection",
+        "Drivers are installed first.",
+        "Click a card to select or skip it.",
+        "Your installers come from GitHub by default. Change that in Settings.",
+        "Keep your Wi-Fi driver on the USB stick.",
     ];
-    let tip_index = ((t / 4.0) as usize) % tips.len();
-    let blend = ((t / 4.0).fract() * 2.0).min(1.0);
-    
-    let current_tip = tips[tip_index];
-    let tip_alpha = if blend < 0.1 { 1.0 - blend * 10.0 } else if blend > 0.9 { (1.0 - blend) * 10.0 } else { 1.0 };
-    
-    p.text(
-        center + egui::vec2(0.0, 150.0),
-        egui::Align2::CENTER_CENTER,
-        current_tip,
-        egui::FontId::proportional(13.0),
-        MUTED.gamma_multiply(tip_alpha)
-    );
-    
+    let tip = tips[(t / 3.0) as usize % tips.len()];
+    p.text(center + egui::vec2(0.0, 106.0), egui::Align2::CENTER_CENTER, title, egui::FontId::proportional(18.0), INK);
+    p.text(center + egui::vec2(0.0, 134.0), egui::Align2::CENTER_CENTER, tip, egui::FontId::proportional(13.0), MUTED);
     ui.ctx().request_repaint();
 }
 
@@ -501,11 +458,28 @@ impl eframe::App for App {
         let now = ctx.input(|i| i.time);
         let since = *self.splash_from.get_or_insert(now);
         let loading = state.lock().unwrap().loading;
+        
+        // Show splash, or fade transition
         if loading || now - since < SPLASH_SECONDS {
             let title = if loading { format!("Connecting to {}", self.cfg.short()) } else { "Getting ready".to_string() };
             egui::CentralPanel::default().frame(egui::Frame::none().fill(BG)).show(ctx, |ui| splash(ui, &title));
+            self.fade_progress = 0.0;
             return;
         }
+        
+        // Smooth fade transition (0.5 second fade)
+        const FADE_DURATION: f64 = 0.5;
+        let fade_elapsed = now - since - SPLASH_SECONDS;
+        if fade_elapsed < FADE_DURATION {
+            self.fade_progress = (fade_elapsed / FADE_DURATION) as f32;
+            ctx.request_repaint(); // Keep animating during fade
+        } else {
+            self.fade_progress = 1.0;
+        }
+        
+        // Apply fade to all UI elements
+        let fade_alpha = self.fade_progress;
+        
         {
             let mut guard = state.lock().unwrap();
             let s = &mut *guard;
@@ -517,7 +491,7 @@ impl eframe::App for App {
 
             // ----- menu -----
             egui::SidePanel::left("side").exact_width(220.0).resizable(false)
-                .frame(egui::Frame::none().fill(SIDE).inner_margin(egui::vec2(14.0, 18.0)))
+                .frame(egui::Frame::none().fill(SIDE.gamma_multiply(fade_alpha)).inner_margin(egui::vec2(14.0, 18.0)))
                 .show(ctx, |ui| {
                     brand(ui);
                     ui.add_space(26.0);
@@ -537,7 +511,7 @@ impl eframe::App for App {
             // ----- install bar -----
             if !settings && !empty {
                 egui::TopBottomPanel::bottom("bottom")
-                    .frame(egui::Frame::none().fill(SIDE).inner_margin(egui::vec2(24.0, 14.0)))
+                    .frame(egui::Frame::none().fill(SIDE.gamma_multiply(fade_alpha)).inner_margin(egui::vec2(24.0, 14.0)))
                     .show(ctx, |ui| ui.horizontal(|ui| {
                         if busy && s.total > 0 {
                             let text = format!("{} of {} finished", s.done, s.total);
@@ -558,7 +532,7 @@ impl eframe::App for App {
 
             // ----- page -----
             egui::CentralPanel::default()
-                .frame(egui::Frame::none().fill(BG).inner_margin(egui::vec2(28.0, 22.0)))
+                .frame(egui::Frame::none().fill(BG.gamma_multiply(fade_alpha.max(0.3))).inner_margin(egui::vec2(28.0, 22.0)))
                 .show(ctx, |ui| {
                     let title = if settings { "Settings".to_string() } else { format!("{} Installs", self.cfg.short()) };
                     ui.horizontal(|ui| {
@@ -759,6 +733,7 @@ fn main() -> eframe::Result {
             page: Page::Library,
             search: String::new(),
             splash_from: None,
+            fade_progress: 0.0,
         };
         app.detect(&cc.egui_ctx);
         // GitHub is the default source, so a fresh install connects straight away
