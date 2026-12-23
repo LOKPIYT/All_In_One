@@ -26,7 +26,7 @@ pub fn list(key: &str, folder: &str, category: &str, depth: u8, out: &mut Vec<It
             } else if [".exe", ".msi", ".msix", ".zip"].iter().any(|e| lower.ends_with(e)) {
                 let size = text("size").parse().unwrap_or(0);
                 let url = format!("{API}/{id}?alt=media");
-                out.push(Item { id, name, category: category.into(), size, url, on: true, status: String::new(), reason: String::new() });
+                out.push(Item { id, name, category: category.into(), size, url, path: String::new(), on: true, status: String::new(), reason: String::new() });
             }
         }
         page = json["nextPageToken"].as_str().unwrap_or("").to_string();

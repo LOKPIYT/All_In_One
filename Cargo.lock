@@ -145,10 +145,13 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "embed-manifest",
+ "image",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "sysinfo",
  "ureq",
+ "windows-sys 0.59.0",
  "winreg",
  "winres",
  "wmi",
